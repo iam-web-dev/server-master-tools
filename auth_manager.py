@@ -19,7 +19,7 @@ _rate_limiter = LoginRateLimiter(
 
 
 def _ensure_data_dir():
-    """Ma'lumotlar papkasi va faylini mavjudligini ta'minlash."""
+    """Ensure data directory and file exist."""
     os.makedirs(DATA_DIR, exist_ok=True)
     if not os.path.exists(ADMINS_FILE):
         with open(ADMINS_FILE, "w", encoding="utf-8") as f:
@@ -32,7 +32,7 @@ def _load_admins() -> dict:
         with open(ADMINS_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
     except Exception as e:
-        logger.error(f"Admins faylini o'qishda xatolik: {e}")
+        logger.error(f"Error reading admins file: {e}")
         return {}
 
 
@@ -42,11 +42,11 @@ def _save_admins(data: dict):
         with open(ADMINS_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
     except Exception as e:
-        logger.error(f"Admins faylini saqlashda xatolik: {e}")
+        logger.error(f"Error saving admins file: {e}")
 
 
 def is_telegram_user_allowed(user_id: int) -> bool:
-    """Agar ALLOWED_TELEGRAM_IDS belgilangan bo'lsa, faqat o'sha ID larga ruxsat berish."""
+    """Allow only specific IDs if ALLOWED_TELEGRAM_IDS is set."""
     allowed = getattr(config, "ALLOWED_TELEGRAM_IDS", set())
     if not allowed:
         return True
@@ -54,12 +54,12 @@ def is_telegram_user_allowed(user_id: int) -> bool:
 
 
 def is_login_locked(user_id: int) -> tuple[bool, int]:
-    """Brute-force himoyasi: foydalanuvchi vaqtincha bloklanganmi."""
+    """Brute-force protection: check if the user is temporarily blocked."""
     return _rate_limiter.is_locked(str(user_id))
 
 
 def is_authenticated(user_id: int) -> bool:
-    """Foydalanuvchi tizimga admin sifatida kirganmi va ruxsat etilgan ID mi."""
+    """Check if the user is logged in as an admin and has an allowed ID."""
     if not is_telegram_user_allowed(user_id):
         return False
     admins = _load_admins()
@@ -68,11 +68,11 @@ def is_authenticated(user_id: int) -> bool:
 
 def authenticate(user_id: int, username: str, password: str, tg_username: str = "", full_name: str = "") -> bool:
     """
-    Kiritilgan login va parolni doimiy vaqt (constant-time) usulida tekshirish,
-    Telegram ID allowlist va rate limitni qo'llash.
+    Validate the login and password using constant-time comparison,
+    applying Telegram ID allowlist and rate limiting.
     """
     if not is_telegram_user_allowed(user_id):
-        logger.warning(f"Ruxsat etilmagan Telegram ID {user_id} kirishga urindi.")
+        logger.warning(f"Unauthorized Telegram ID {user_id} attempted to log in.")
         return False
 
     locked, remaining = _rate_limiter.is_locked(str(user_id))
@@ -111,7 +111,7 @@ def authenticate(user_id: int, username: str, password: str, tg_username: str = 
             )
         except Exception:
             pass
-        logger.info(f"Foydalanuvchi {user_id} ({full_name}) admin sifatida muvaffaqiyatli tizimga kirdi.")
+        logger.info(f"User {user_id} ({full_name}) successfully logged in as an admin.")
         return True
 
     _rate_limiter.record_failure(str(user_id))
@@ -132,24 +132,24 @@ def authenticate(user_id: int, username: str, password: str, tg_username: str = 
 
 
 def logout(user_id: int) -> bool:
-    """Foydalanuvchini tizimdan chiqarish."""
+    """Log out the user."""
     admins = _load_admins()
     uid_str = str(user_id)
     if uid_str in admins:
         del admins[uid_str]
         _save_admins(admins)
-        logger.info(f"Foydalanuvchi {user_id} tizimdan chiqdi.")
+        logger.info(f"User {user_id} logged out.")
         return True
     return False
 
 
 def get_authenticated_user_ids() -> list[int]:
-    """Barcha faol adminlarning Telegram chat ID larini olish."""
+    """Get Telegram chat IDs of all active admins."""
     admins = _load_admins()
     return [int(uid) for uid in admins.keys() if is_telegram_user_allowed(int(uid))]
 
 
 def get_all_admins() -> list[dict]:
-    """Barcha adminlar ro'yxatini olish."""
+    """Get list of all admins."""
     admins = _load_admins()
     return [v for v in admins.values() if is_telegram_user_allowed(int(v.get("user_id", 0)))]

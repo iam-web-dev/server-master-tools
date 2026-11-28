@@ -21,11 +21,11 @@ logger = logging.getLogger(__name__)
 
 _last_daily_report_date: str = ""
 
-# Servislarning oxirgi holatlarini eslab qolish
+# Cache the last known states of services
 last_service_states: dict[str, str] = {}
 
-# Resurslar bo'yicha spam ogohlantirishlarni oldini olish uchun cooldown (soniya)
-RESOURCE_COOLDOWN = 600  # 10 daqiqa
+# Cooldown to prevent spamming resource alerts (in seconds)
+RESOURCE_COOLDOWN = 600  # 10 minutes
 last_resource_alerts: dict[str, float] = {
     "cpu": 0.0,
     "ram": 0.0,
@@ -33,13 +33,13 @@ last_resource_alerts: dict[str, float] = {
     "temp": 0.0,
 }
 
-# Kuzatiladigan log fayllarining oxirgi o'qilgan bayt pozitsiyasi
+# Last read byte offset of monitored log files
 log_file_offsets: dict[str, int] = {}
 
-# Systemd journalctl oxirgi o'qilgan kursori
+# Last read cursor for Systemd journalctl
 journalctl_cursor: str | None = None
 
-# Bir xil loglar spam bo'lmasligi uchun cheklov xotirasi (Throttling)
+# Throttle memory to prevent spam from identical logs
 # Key: (category, signature) -> Value: (last_timestamp, repeat_count)
 recent_log_throttles: dict[str, list] = {}
 
@@ -48,8 +48,8 @@ SEVERITY_ORDER = {"CRITICAL": 4, "ERROR": 3, "HIGH": 3, "WARNING": 2, "NOTICE": 
 
 def is_alert_allowed(item: dict) -> bool:
     """
-    Faqat belgilangan darajadagi (default: HIGH va CRITICAL) muhim hodisalarni adminga push-alert qilish.
-    Oddiy kichik dastur ogohlantirishlari (warnings) yoki mayda xatolar spam bo'lmasligi uchun cheklanadi.
+    Check if the event severity meets the minimum threshold for admin push alerts.
+    Filters out minor warnings or trivial errors to reduce spam.
     """
     min_sev = getattr(config, "MIN_ALERT_SEVERITY", "HIGH").upper()
     min_level = SEVERITY_ORDER.get(min_sev, 3)
@@ -59,11 +59,11 @@ def is_alert_allowed(item: dict) -> bool:
 
 async def broadcast_alert(bot: Bot, text: str, reply_markup=None):
     """
-    Tizimga kirgan barcha faol adminlarga ogohlantirish xabarini yuborish.
+    Send an alert message to all authenticated admins.
     """
     admin_ids = auth_manager.get_authenticated_user_ids()
     if not admin_ids:
-        logger.debug("Ogohlantirish yuborish uchun faol adminlar topilmadi.")
+        logger.debug("No authenticated admins found to send alert.")
         return
 
     for chat_id in admin_ids:
@@ -76,20 +76,20 @@ async def broadcast_alert(bot: Bot, text: str, reply_markup=None):
                 reply_markup=reply_markup,
             )
         except TelegramForbiddenError:
-            logger.warning(f"Admin {chat_id} botni bloklagan. Tizimdan chiqarilmoqda.")
+            logger.warning(f"Admin {chat_id} has blocked the bot. Logging out.")
             auth_manager.logout(chat_id)
         except TelegramRetryAfter as e:
-            logger.warning(f"Telegram flood limit: {e.retry_after} soniya kutilmoqda.")
+            logger.warning(f"Telegram flood limit: waiting {e.retry_after} seconds.")
             await asyncio.sleep(e.retry_after)
         except TelegramBadRequest as e:
-            logger.warning(f"Admin {chat_id} ga xabar yuborishda xato: {e.message}")
+            logger.warning(f"Failed to send message to admin {chat_id}: {e.message}")
         except Exception as e:
-            logger.error(f"Xabar yuborishda kutilmagan xatolik (ID: {chat_id}): {e}")
+            logger.error(f"Unexpected error sending message (ID: {chat_id}): {e}")
 
 
 def _should_throttle(item: dict) -> bool:
     """
-    Bir xil yoki ketma-ket takrorlanuvchi loglar adminga spam bo'lmasligi uchun tekshirish.
+    Check if the log should be throttled to prevent spamming the admin.
     """
     signature = f"{item['category']}_{item['title']}_{item['text'][:40]}"
     now = time.time()
@@ -97,16 +97,16 @@ def _should_throttle(item: dict) -> bool:
     if signature in recent_log_throttles:
         last_time, count = recent_log_throttles[signature]
         if now - last_time < config.LOG_THROTTLE_SECONDS:
-            # Vaqt oralig'ida takrorlandi, sonini oshiramiz va yubormaymiz
+            # Throttling repeated logs within the interval
             recent_log_throttles[signature] = [last_time, count + 1]
             return True
         else:
-            # Yangi davr boshlandi
+            # New interval started
             recent_log_throttles[signature] = [now, 0]
             return False
     else:
         recent_log_throttles[signature] = [now, 0]
-        # Eski yozuvlarni tozalash (xotira to'lib ketmasligi uchun)
+        # Clean up old entries to prevent memory growth
         if len(recent_log_throttles) > 200:
             for k in list(recent_log_throttles.keys())[:50]:
                 del recent_log_throttles[k]
@@ -114,7 +114,7 @@ def _should_throttle(item: dict) -> bool:
 
 
 def _init_log_offsets():
-    """Boshlang'ich holatda mavjud loglarning oxirgi pozitsiyasini belgilab olish."""
+    """Initialize the last read position for existing logs."""
     global journalctl_cursor
     for log_path in config.WATCH_LOG_FILES:
         if os.path.exists(log_path):
@@ -125,15 +125,15 @@ def _init_log_offsets():
         else:
             log_file_offsets[log_path] = 0
 
-    # Journalctl kursorini boshlang'ich pozitsiyaga qo'yish
+    # Initialize journalctl cursor
     if config.ENABLE_JOURNALCTL:
         journalctl_cursor = server_monitor.get_journalctl_cursor()
 
 
 async def check_services_and_alert(bot: Bot, is_initial: bool = False):
     """
-    Servislar yoki jarayonlar holatini tekshirish.
-    Agar holat o'zgarsa (masalan: active -> inactive/failed yoki aksincha), alert yuborish.
+    Check the status of services or processes.
+    Alert if the status changes (e.g., active -> inactive/failed).
     """
     now_str = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%H:%M:%S (%d.%m.%Y)")
 
@@ -147,25 +147,25 @@ async def check_services_and_alert(bot: Bot, is_initial: bool = False):
             continue
 
         if prev_status is not None and prev_status != current_status:
-            # Holat o'zgardi!
+            # Status changed!
             if current_status in ("inactive", "failed"):
                 alert_text = (
-                    f"🚨 <b>DIQQAT: SERVIS O'CHDI YOKI O'ZGARDI!</b>\n\n"
-                    f"⚙️ <b>Servis nomi:</b> <code>{service_name}</code>\n"
-                    f"🔴 <b>Yangi holat:</b> <code>{current_status.upper()}</code>\n"
-                    f"⚪️ <b>Oldingi holat:</b> <code>{prev_status}</code>\n"
-                    f"🕒 <b>Vaqt:</b> <code>{now_str}</code>\n"
-                    f"📋 <b>Tafsilot:</b> {info['details']}\n\n"
-                    f"<i>Iltimos, serverdagi holatni tekshiring!</i>"
+                    f"🚨 <b>ATTENTION: SERVICE DOWN OR CHANGED!</b>\n\n"
+                    f"⚙️ <b>Service:</b> <code>{service_name}</code>\n"
+                    f"🔴 <b>New status:</b> <code>{current_status.upper()}</code>\n"
+                    f"⚪️ <b>Previous:</b> <code>{prev_status}</code>\n"
+                    f"🕒 <b>Time:</b> <code>{now_str}</code>\n"
+                    f"📋 <b>Details:</b> {info['details']}\n\n"
+                    f"<i>Please check the server status!</i>"
                 )
                 await broadcast_alert(bot, alert_text)
             elif current_status == "active":
                 alert_text = (
-                    f"✅ <b>SERVIS QAYTA ISHGA TUSHDI:</b>\n\n"
-                    f"⚙️ <b>Servis nomi:</b> <code>{service_name}</code>\n"
-                    f"🟢 <b>Yangi holat:</b> <code>ACTIVE</code>\n"
-                    f"🕒 <b>Vaqt:</b> <code>{now_str}</code>\n"
-                    f"📋 <b>Tafsilot:</b> {info['details']}"
+                    f"✅ <b>SERVICE RECOVERED:</b>\n\n"
+                    f"⚙️ <b>Service:</b> <code>{service_name}</code>\n"
+                    f"🟢 <b>New status:</b> <code>ACTIVE</code>\n"
+                    f"🕒 <b>Time:</b> <code>{now_str}</code>\n"
+                    f"📋 <b>Details:</b> {info['details']}"
                 )
                 await broadcast_alert(bot, alert_text)
 
@@ -176,7 +176,7 @@ async def check_services_and_alert(bot: Bot, is_initial: bool = False):
 
 async def check_resources_and_alert(bot: Bot):
     """
-    CPU, RAM, Disk ko'rsatkichlarini tekshirish va yuqori yuklamada ogohlantirish.
+    Monitor CPU, RAM, and Disk metrics and alert on high load.
     """
     current_time = time.time()
     now_str = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%H:%M:%S (%d.%m.%Y)")
@@ -188,11 +188,11 @@ async def check_resources_and_alert(bot: Bot):
             last_resource_alerts["cpu"] = current_time
             load1, load5, load15 = server_monitor.get_load_average()
             alert_text = (
-                f"⚠️ <b>OGOHLANTIRISH: YUQORI CPU YUKLAMASI!</b>\n\n"
-                f"🔥 <b>CPU ko'rsatkichi:</b> <code>{cpu_pct}%</code> (Chegara: {config.CPU_THRESHOLD}%)\n"
+                f"⚠️ <b>WARNING: HIGH CPU LOAD!</b>\n\n"
+                f"🔥 <b>CPU Usage:</b> <code>{cpu_pct}%</code> (Threshold: {config.CPU_THRESHOLD}%)\n"
                 f"📊 <b>Load Average:</b> <code>{load1}, {load5}, {load15}</code>\n"
-                f"🕒 <b>Vaqt:</b> <code>{now_str}</code>\n\n"
-                f"<i>Serverdagi faol jarayonlarni tekshirish uchun «⚡️ Top Jarayonlar» tugmasidan foydalaning.</i>"
+                f"🕒 <b>Time:</b> <code>{now_str}</code>\n\n"
+                f"<i>Use «⚡️ Top Processes» to inspect active tasks.</i>"
             )
             await broadcast_alert(bot, alert_text)
 
@@ -202,11 +202,11 @@ async def check_resources_and_alert(bot: Bot):
         if current_time - last_resource_alerts["ram"] >= RESOURCE_COOLDOWN:
             last_resource_alerts["ram"] = current_time
             alert_text = (
-                f"⚠️ <b>OGOHLANTIRISH: XOTIRA (RAM) TO'LMOQDA!</b>\n\n"
-                f"🧠 <b>Ishlatilayotgan RAM:</b> <code>{mem['percent']}%</code>\n"
-                f"📦 <b>Ishlatilgan / Jami:</b> <code>{mem['used_gb']} GB / {mem['total_gb']} GB</code>\n"
-                f"🆓 <b>Bo'sh xotira:</b> <code>{mem['avail_gb']} GB</code>\n"
-                f"🕒 <b>Vaqt:</b> <code>{now_str}</code>"
+                f"⚠️ <b>WARNING: MEMORY (RAM) RUNNING LOW!</b>\n\n"
+                f"🧠 <b>RAM Usage:</b> <code>{mem['percent']}%</code>\n"
+                f"📦 <b>Used / Total:</b> <code>{mem['used_gb']} GB / {mem['total_gb']} GB</code>\n"
+                f"🆓 <b>Available:</b> <code>{mem['avail_gb']} GB</code>\n"
+                f"🕒 <b>Time:</b> <code>{now_str}</code>"
             )
             await broadcast_alert(bot, alert_text)
 
@@ -216,15 +216,15 @@ async def check_resources_and_alert(bot: Bot):
         if current_time - last_resource_alerts["disk"] >= (RESOURCE_COOLDOWN * 2):
             last_resource_alerts["disk"] = current_time
             alert_text = (
-                f"🚨 <b>DIQQAT: DISK XOTIRASI TO'LIB BORMOQDA!</b>\n\n"
-                f"💾 <b>Disk bandligi:</b> <code>{disk['percent']}%</code>\n"
-                f"📦 <b>Ishlatilgan / Jami:</b> <code>{disk['used_gb']} GB / {disk['total_gb']} GB</code>\n"
-                f"🆓 <b>Bo'sh joy:</b> <code>{disk['free_gb']} GB</code>\n"
-                f"🕒 <b>Vaqt:</b> <code>{now_str}</code>"
+                f"🚨 <b>ATTENTION: DISK SPACE RUNNING OUT!</b>\n\n"
+                f"💾 <b>Disk Usage:</b> <code>{disk['percent']}%</code>\n"
+                f"📦 <b>Used / Total:</b> <code>{disk['used_gb']} GB / {disk['total_gb']} GB</code>\n"
+                f"🆓 <b>Free space:</b> <code>{disk['free_gb']} GB</code>\n"
+                f"🕒 <b>Time:</b> <code>{now_str}</code>"
             )
             await broadcast_alert(bot, alert_text)
 
-    # 4. Harorat (Temperature)
+    # 4. Temperature
     temp_threshold = getattr(config, "TEMP_THRESHOLD", 80.0)
     temps = server_monitor.get_temperatures()
     max_temp = temps.get("max_temp_c")
@@ -233,43 +233,43 @@ async def check_resources_and_alert(bot: Bot):
             last_resource_alerts["temp"] = current_time
             temp_lines = "\n".join(server_monitor.format_temp_summary(temps))
             alert_text = (
-                f"🌡 <b>DIQQAT: SERVER HARORATI KO'TARILDI!</b>\n\n"
-                f"🔥 <b>Maksimal harorat:</b> <code>{max_temp}°C</code> (Chegara: {temp_threshold}°C)\n"
+                f"🌡 <b>ATTENTION: SERVER TEMPERATURE INCREASED!</b>\n\n"
+                f"🔥 <b>Max Temp:</b> <code>{max_temp}°C</code> (Threshold: {temp_threshold}°C)\n"
                 f"{temp_lines}\n"
-                f"🕒 <b>Vaqt:</b> <code>{now_str}</code>"
+                f"🕒 <b>Time:</b> <code>{now_str}</code>"
             )
             await broadcast_alert(bot, alert_text)
 
 
 def _format_event_alert(item: dict, source_label: str, now_str: str) -> str:
-    """Hodisa xabarini foydalanuvchi uchun tushunarli va ixcham formatga keltirish."""
+    """Format event alerts for a readable and concise display."""
     snippet = item["text"]
     if len(snippet) > 500:
-        snippet = snippet[:500] + "... [qisqartirildi]"
+        snippet = snippet[:500] + "... [truncated]"
 
     summary = item.get("summary")
-    summary_block = f"💬 <b>Izoh:</b> {html.escape(summary)}\n" if summary else ""
+    summary_block = f"💬 <b>Summary:</b> {html.escape(summary)}\n" if summary else ""
     escaped_snippet = html.escape(snippet)
     return (
-        f"{item['emoji']} <b>MUHIM SERVER HARAKATI:</b>\n"
+        f"{item['emoji']} <b>IMPORTANT SERVER EVENT:</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📌 <b>Hodisa:</b> <b>{html.escape(item['title'])}</b>\n"
+        f"📌 <b>Event:</b> <b>{html.escape(item['title'])}</b>\n"
         f"{summary_block}"
-        f"⚙️ <b>Manba:</b> <code>{html.escape(source_label)}</code>\n"
-        f"🕒 <b>Vaqt:</b> <code>{now_str}</code>\n"
-        f"📋 <b>Tafsilot:</b>\n"
+        f"⚙️ <b>Source:</b> <code>{html.escape(source_label)}</code>\n"
+        f"🕒 <b>Time:</b> <code>{now_str}</code>\n"
+        f"📋 <b>Details:</b>\n"
         f"<pre>{escaped_snippet}</pre>"
     )
 
 
 async def check_log_events_and_alert(bot: Bot):
     """
-    Fayllar va journalctl dagi barcha muhim server harakatlari va loglarini tekshirish.
+    Scan files and journalctl for server events and logs.
     """
     global journalctl_cursor
     now_str = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%H:%M:%S")
 
-    # 1. Kuzatiladigan log fayllarni tekshirish
+    # 1. Scan monitored log files
     for log_path in config.WATCH_LOG_FILES:
         if not os.path.exists(log_path):
             continue
@@ -300,9 +300,9 @@ async def check_log_events_and_alert(bot: Bot):
             else:
                 log_file_offsets[log_path] = curr_size
         except Exception as e:
-            logger.warning(f"Log faylini tekshirishda xatolik ({log_path}): {e}")
+            logger.warning(f"Error checking log file ({log_path}): {e}")
 
-    # 2. Systemd journalctl orqali server bo'ylab yangi hodisalarni tekshirish
+    # 2. Check Systemd journalctl for events
     if config.ENABLE_JOURNALCTL and journalctl_cursor:
         try:
             events, new_cursor = server_monitor.fetch_journalctl_events_after(journalctl_cursor, max_entries=30)
@@ -315,14 +315,14 @@ async def check_log_events_and_alert(bot: Bot):
                 if _should_throttle(ev):
                     continue
 
-                alert_text = _format_event_alert(ev, "journalctl (tizim)", now_str)
+                alert_text = _format_event_alert(ev, "journalctl (system)", now_str)
                 await broadcast_alert(bot, alert_text)
         except Exception as e:
-            logger.debug(f"Journalctl hodisalarini tekshirishda xato: {e}")
+            logger.debug(f"Error checking journalctl events: {e}")
 
 
 async def record_metrics_and_check_incidents(bot: Bot):
-    """Metrikalarni SQLite tarixiga yozish va incidentlarni baholash."""
+    """Record metrics to SQLite and evaluate incidents."""
     try:
         from core.database import get_database
         from core.incident_manager import IncidentManager
@@ -352,19 +352,19 @@ async def record_metrics_and_check_incidents(bot: Bot):
             inc = entry.get("incident") or {}
             approval = entry.get("approval")
             msg = (
-                f"🚨 <b>YANGI INCIDENT: {html.escape(str(inc.get('title', 'Incident')))}</b>\n"
+                f"🚨 <b>NEW INCIDENT: {html.escape(str(inc.get('title', 'Incident')))}</b>\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"📌 <b>Jiddiylik:</b> <code>{html.escape(str(inc.get('severity', 'HIGH')))}</code>\n"
-                f"🔍 <b>Diagnoz:</b> {html.escape(str(inc.get('diagnosis', ''))[:400])}\n"
-                f"💡 <b>Tavsiya:</b> {html.escape(str(inc.get('recommended_action', '')))}"
+                f"📌 <b>Severity:</b> <code>{html.escape(str(inc.get('severity', 'HIGH')))}</code>\n"
+                f"🔍 <b>Diagnosis:</b> {html.escape(str(inc.get('diagnosis', ''))[:400])}\n"
+                f"💡 <b>Recommendation:</b> {html.escape(str(inc.get('recommended_action', '')))}"
             )
             markup = None
             if approval:
                 msg += (
-                    f"\n\n🔐 <b>Tasdiqlash talab qilinadi (Level 2):</b>\n"
-                    f"• Amal: <code>{html.escape(approval['action'])}</code>\n"
-                    f"• Nishon: <code>{html.escape(approval['target'])}</code>\n"
-                    f"• Ta'sir: {html.escape(approval['impact'])}"
+                    f"\n\n🔐 <b>Approval required (Level 2):</b>\n"
+                    f"• Action: <code>{html.escape(approval['action'])}</code>\n"
+                    f"• Target: <code>{html.escape(approval['target'])}</code>\n"
+                    f"• Impact: {html.escape(approval['impact'])}"
                 )
                 markup = keyboards.get_approval_inline_keyboard(approval["id"])
             await broadcast_alert(bot, msg, reply_markup=markup)
@@ -373,7 +373,7 @@ async def record_metrics_and_check_incidents(bot: Bot):
 
 
 async def maybe_send_daily_report(bot: Bot):
-    """Kunlik server hisobotini belgilangan soatda yuborish."""
+    """Send a daily server report at a specified hour."""
     global _last_daily_report_date
     if not getattr(config, "DAILY_REPORT_ENABLED", False):
         return
@@ -387,13 +387,13 @@ async def maybe_send_daily_report(bot: Bot):
             rep = res.get("result", {})
             h = rep.get("health", {})
             text = (
-                f"📋 <b>KUNLIK SERVER HISOBOTI ({today_str})</b>\n"
+                f"📋 <b>DAILY SERVER REPORT ({today_str})</b>\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"🖥 <b>Xost:</b> <code>{html.escape(str(h.get('system', {}).get('hostname', 'server')))}</code>\n"
+                f"🖥 <b>Host:</b> <code>{html.escape(str(h.get('system', {}).get('hostname', 'server')))}</code>\n"
                 f"🔥 <b>CPU:</b> <code>{h.get('cpu_percent')}%</code> | 🧠 <b>RAM:</b> <code>{h.get('memory', {}).get('percent')}%</code>\n"
                 f"🐳 <b>Docker:</b> <code>{rep.get('containers_summary', {}).get('running', 0)}/{rep.get('containers_summary', {}).get('count', 0)}</code>\n"
-                f"🛡 <b>Xavfsizlik balli:</b> <code>{rep.get('security_score', 0)}/100</code>\n"
-                f"🚨 <b>Ochiq incidentlar:</b> <code>{len(rep.get('open_incidents', []))}</code>"
+                f"🛡 <b>Security score:</b> <code>{rep.get('security_score', 0)}/100</code>\n"
+                f"🚨 <b>Open incidents:</b> <code>{len(rep.get('open_incidents', []))}</code>"
             )
             await broadcast_alert(bot, text)
         except Exception as e:
@@ -410,29 +410,29 @@ async def check_security_attacks(bot: Bot):
             now_str = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%H:%M:%S")
             alert_parts = []
             if conn_stats.get("suspicious_ips"):
-                ips_text = "\n".join([f"• <code>{ip}</code>: {count} ulanish" for ip, count in conn_stats["suspicious_ips"].items()])
-                alert_parts.append(f"⚠️ <b>DDoS shubhasi:</b>\n{ips_text}")
+                ips_text = "\n".join([f"• <code>{ip}</code>: {count} connections" for ip, count in conn_stats["suspicious_ips"].items()])
+                alert_parts.append(f"⚠️ <b>DDoS suspected:</b>\n{ips_text}")
 
             if conn_stats.get("port_scanners"):
-                scanners_text = "\n".join([f"• <code>{ip}</code>: {count} xil port" for ip, count in conn_stats["port_scanners"].items()])
-                alert_parts.append(f"🔍 <b>Port Scan shubhasi:</b>\n{scanners_text}")
+                scanners_text = "\n".join([f"• <code>{ip}</code>: {count} ports" for ip, count in conn_stats["port_scanners"].items()])
+                alert_parts.append(f"🔍 <b>Port Scan suspected:</b>\n{scanners_text}")
 
             alert_text = (
-                f"🛡 <b>DIQQAT: ŞUBHALI TARMOQ FAOLIYATI!</b>\n\n" +
+                f"🛡 <b>ATTENTION: SUSPICIOUS NETWORK ACTIVITY!</b>\n\n" +
                 "\n\n".join(alert_parts) +
-                f"\n\n🕒 <b>Vaqt:</b> <code>{now_str}</code>\n\n"
-                f"<i>Batafsil ma'lumot uchun «🛡 Xavfsizlik» menyusini tekshiring.</i>"
+                f"\n\n🕒 <b>Time:</b> <code>{now_str}</code>\n\n"
+                f"<i>Check the «🛡 Security» menu for details.</i>"
             )
             await broadcast_alert(bot, alert_text)
 
         brute_force = await detector.detect_brute_force()
         for incident in brute_force:
             alert_text = (
-                f"🔐 <b>XAVFSIZLIK: BRUTE-FORCE ANIQLANDI!</b>\n\n"
-                f"📌 <b>Servis:</b> <code>{incident['service'].upper()}</code>\n"
+                f"🔐 <b>SECURITY: BRUTE-FORCE DETECTED!</b>\n\n"
+                f"📌 <b>Service:</b> <code>{incident['service'].upper()}</code>\n"
                 f"🌐 <b>IP:</b> <code>{incident['ip']}</code>\n"
-                f"📉 <b>Urinishlar:</b> <code>{incident['count']}</code> marta (so'nggi 10 daqiqada)\n"
-                f"🔴 <b>Jiddiylik:</b> <code>{incident['severity']}</code>"
+                f"📉 <b>Attempts:</b> <code>{incident['count']}</code> (in last 10 mins)\n"
+                f"🔴 <b>Severity:</b> <code>{incident['severity']}</code>"
             )
             await broadcast_alert(bot, alert_text)
 
@@ -449,69 +449,67 @@ async def check_system_deep_health(bot: Bot):
         zombies = checker.check_zombie_processes()
         if zombies:
             z_text = "\n".join([f"• {z['comm']} (PID: {z['pid']})" for z in zombies[:5]])
-            await broadcast_alert(bot, f"🧟 <b>TIZIM: ZOMBIE JARAYONLAR ANIQLANDI!</b>\n\n{z_text}")
+            await broadcast_alert(bot, f"🧟 <b>SYSTEM: ZOMBIE PROCESSES DETECTED!</b>\n\n{z_text}")
 
         # 2. Large logs
         large_logs = checker.check_large_logs(threshold_mb=2000) # 2GB
         if large_logs:
             l_text = "\n".join([f"• <code>{os.path.basename(l['path'])}</code>: {l['size_mb']} MB" for l in large_logs[:3]])
-            await broadcast_alert(bot, f"📂 <b>TIZIM: YUQORI HAJMLI LOG FAYLLAR!</b>\n\n{l_text}")
+            await broadcast_alert(bot, f"📂 <b>SYSTEM: LARGE LOG FILES DETECTED!</b>\n\n{l_text}")
 
-        # 3. Security updates (run less frequently, maybe once a day in daily report,
-        # but let's do a simple check here if it's fast)
     except Exception as e:
         logger.debug(f"Deep health check error: {e}")
 
 
 async def start_server_monitoring(bot: Bot):
     """
-    Doimiy orqa fonda ishlovchi asosiy server monitoring jarayoni.
+    Main background server monitoring task.
     """
-    logger.info("Ko'p funksiyali server monitoring va log harakatlarini kuzatuvchi worker ishga tushdi.")
+    logger.info("Multi-function server monitoring and log watcher started.")
     _init_log_offsets()
 
-    # Boshlang'ich servislar holatini olib olamiz
+    # Get initial service status
     await check_services_and_alert(bot, is_initial=True)
 
-    # Server qayta yoqilgan bo'lsa (yangi boot), darhol adminlarga alert yuboramiz
+    # If the server rebooted, alert admins immediately
     try:
         await boot_notifier.check_boot_and_notify(bot)
     except Exception as e:
-        logger.warning(f"Boot tekshiruvida xatolik: {e}")
+        logger.warning(f"Error checking boot: {e}")
 
     while True:
         try:
             await asyncio.sleep(config.CHECK_INTERVAL)
 
-            # 1. Servislar holatini tekshirish (o'chgan/yoqilganini aniqlash)
+            # 1. Check service status
             await check_services_and_alert(bot, is_initial=False)
 
-            # 2. Serverdagi barcha loyihalar (Docker, PM2, Systemd) holatini kuzatish va Down bo'lsa Auto-Heal qilish
+            # 2. Monitor and auto-heal projects (Docker, PM2, Systemd)
             try:
                 await auto_healer.check_all_projects_and_auto_heal(bot)
             except Exception as e:
-                logger.warning(f"Auto-Healer monitoring xatosi: {e}")
+                logger.warning(f"Auto-Healer monitoring error: {e}")
 
-            # 3. Resurslar (CPU, RAM, Disk) yuklamasini tekshirish
+            # 3. Check resource usage (CPU, RAM, Disk)
             await check_resources_and_alert(bot)
 
-            # 3. Serverdagi barcha muhim harakatlar va loglarni tekshirish
+            # 3. Monitor server events and logs
             await check_log_events_and_alert(bot)
 
-            # 4. Metrika tarixi va Incident baholash
+            # 4. Record metrics and evaluate incidents
             await record_metrics_and_check_incidents(bot)
 
-            # 5. Kunlik hisobot
+            # 5. Daily report
             await maybe_send_daily_report(bot)
 
-            # 6. Defense checks (every 60 seconds, not every interval)
+            # 6. Defense checks (every 60 seconds)
             if int(time.time()) % 60 == 0:
                 await check_security_attacks(bot)
                 await check_system_deep_health(bot)
 
         except asyncio.CancelledError:
-            logger.info("Server monitoring fon jarayoni to'xtatildi.")
+            logger.info("Server monitoring task stopped.")
             break
         except Exception as e:
-            logger.error(f"Monitoring fon jarayonida kutilmagan xatolik: {e}")
+            logger.error(f"Unexpected error in monitoring task: {e}")
             await asyncio.sleep(5)

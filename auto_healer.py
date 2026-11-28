@@ -18,7 +18,7 @@ import terminal_manager
 
 logger = logging.getLogger(__name__)
 
-# Har bir loyiha va servis uchun so'nggi holat va tiklash tarixi
+# Last state and recovery history for each project and service
 # Structure: {project_id: {"status": str, "attempts": list[float], "in_cooldown": bool}}
 _project_states: dict[str, dict] = {}
 MAX_HEAL_ATTEMPTS = 3
@@ -26,7 +26,7 @@ HEAL_COOLDOWN_PERIOD = 600  # 10 daqiqa ichida maksimal 3 marta auto-heal
 
 
 async def broadcast_healing_report(bot: Bot, text: str):
-    """Adminlarga Self-Healing hisobotini yuborish."""
+    """Send Self-Healing report to admins."""
     admin_ids = auth_manager.get_authenticated_user_ids()
     if not admin_ids:
         return
@@ -40,11 +40,11 @@ async def broadcast_healing_report(bot: Bot, text: str):
                 disable_web_page_preview=True,
             )
         except Exception as e:
-            logger.warning(f"Self-healing hisobotini admin ({chat_id}) ga yuborishda xato: {e}")
+            logger.warning(f"Error sending Self-healing report to admin ({chat_id}): {e}")
 
 
 def _clean_old_attempts(attempts: list[float], period: int = HEAL_COOLDOWN_PERIOD) -> list[float]:
-    """Eski auto-heal urinishlarini tozalash."""
+    """Clean old auto-heal attempts."""
     now = time.time()
     return [t for t in attempts if now - t < period]
 
@@ -58,8 +58,8 @@ async def diagnose_and_auto_heal_project(
     prev_status: str | None,
 ):
     """
-    Down bo'lgan yoki crash bo'lgan loyihani avtonom diagnostika qilish,
-    xatosini aniqlash va o'zi avtomatik tiklash (Auto-Recovery).
+    Autonomously diagnose a down or crashed project,
+    identify the error and automatically recover it (Auto-Recovery).
     """
     key = f"{proj_type}:{proj_id}"
     now_str = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%H:%M:%S (%d.%m.%Y)")
@@ -86,10 +86,10 @@ async def diagnose_and_auto_heal_project(
             _project_states[key] = state
             report = (
                 f"⚠️ <b>AUTONOMOUS AGENT ALERT (MAX RETRIES EXCEEDED):</b>\n\n"
-                f"🚀 <b>Loyiha:</b> <code>{html.escape(proj_name)}</code> ({proj_type.upper()})\n"
-                f"🔴 <b>Holati:</b> <code>{current_status.upper()}</code>\n"
-                f"⏱ <b>Agent harakati:</b> So'nggi 10 daqiqa ichida {MAX_HEAL_ATTEMPTS} marta avto-tiklandi, lekin yana to'xtadi.\n"
-                f"🛑 <i>Takroriy avto-restart cheklandi. Xatolikni bartaraf etish uchun administrator aralashuvi talab etiladi!</i>"
+                f"🚀 <b>Project:</b> <code>{html.escape(proj_name)}</code> ({proj_type.upper()})\n"
+                f"🔴 <b>Status:</b> <code>{current_status.upper()}</code>\n"
+                f"⏱ <b>Agent action:</b> Auto-healed {MAX_HEAL_ATTEMPTS} times in the last 10 minutes, but stopped again.\n"
+                f"🛑 <i>Repeated auto-restart blocked. Administrator intervention required to resolve the error!</i>"
             )
             await broadcast_healing_report(bot, report)
         return
@@ -109,13 +109,13 @@ async def diagnose_and_auto_heal_project(
     heal_success = False
     action_log = []
 
-    action_log.append(f"🔍 1. Loglar o'qildi va crash aniqlandi.")
-    action_log.append(f"🔄 2. Loyihani avto-restart qilish bajarilmoqda (Urinish: {attempt_num}/{MAX_HEAL_ATTEMPTS})...")
+    action_log.append(f"🔍 1. Logs read and crash identified.")
+    action_log.append(f"🔄 2. Auto-restarting project (Attempt: {attempt_num}/{MAX_HEAL_ATTEMPTS})...")
 
     ok, act_msg = await project_manager.control_project(proj_type, proj_id, "restart")
 
     if not ok:
-        action_log.append(f"⚠️ Oddiy restart muvaffaqiyatsiz ({act_msg}). Fallback: Stop va Start bajarilmoqda...")
+        action_log.append(f"⚠️ Simple restart failed ({act_msg}). Fallback: Stop then Start...")
         await project_manager.control_project(proj_type, proj_id, "stop")
         await asyncio.sleep(1)
         ok, act_msg = await project_manager.control_project(proj_type, proj_id, "start")
@@ -133,23 +133,23 @@ async def diagnose_and_auto_heal_project(
 
     if new_status in ("running", "active", "online", "up"):
         heal_success = True
-        action_log.append(f"🟢 3. Verification Tasdiqlandi: Loyiha holati <code>{new_status.upper()}</code> ga qaytdi!")
+        action_log.append(f"🟢 3. Verification Confirmed: Project status returned to <code>{new_status.upper()}</code>!")
     else:
-        action_log.append(f"🔴 3. Verification Xatosi: Loyiha hali ham <code>{new_status.upper()}</code> holatida.")
+        action_log.append(f"🔴 3. Verification Failed: Project still in <code>{new_status.upper()}</code> status.")
 
     # 4. REPORTING PHASE
     status_icon = "🟢 AUTONOMOUSLY HEALED" if heal_success else "🔴 HEALING FAILED"
     report_text = (
-        f"🤖 <b>SERVER MASTER AGENT — AUTO-HEALING HISOBOTI</b>\n"
+        f"🤖 <b>SERVER MASTER AGENT — AUTO-HEALING REPORT</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📌 <b>Holat:</b> <b>{status_icon}</b>\n"
-        f"🚀 <b>Loyiha:</b> <code>{html.escape(proj_name)}</code> ({proj_type.upper()})\n"
-        f"🔴 <b>Eski holat:</b> <code>{prev_status} ➔ {current_status}</code>\n"
-        f"🕒 <b>Vaqt:</b> <code>{now_str}</code>\n"
+        f"📌 <b>Status:</b> <b>{status_icon}</b>\n"
+        f"🚀 <b>Project:</b> <code>{html.escape(proj_name)}</code> ({proj_type.upper()})\n"
+        f"🔴 <b>Previous Status:</b> <code>{prev_status} ➔ {current_status}</code>\n"
+        f"🕒 <b>Time:</b> <code>{now_str}</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"🛠 <b>Agent Diagnostikasi & Bajarilgan Choralar:</b>\n" +
+        f"🛠 <b>Agent Diagnostics & Actions Taken:</b>\n" +
         "\n".join(action_log) +
-        f"\n\n📜 <b>Crash oldidagi oxirgi loglar:</b>\n<pre>{escaped_logs}</pre>"
+        f"\n\n📜 <b>Last logs before crash:</b>\n<pre>{escaped_logs}</pre>"
     )
 
     state["status"] = new_status if heal_success else current_status
@@ -160,7 +160,7 @@ async def diagnose_and_auto_heal_project(
 
 async def check_all_projects_and_auto_heal(bot: Bot):
     """
-    Serverdagi barcha loyihalarni (Docker, PM2, Systemd) skan qilish va down bo'lganlarini auto-heal qilish.
+    Scan all projects on the server (Docker, PM2, Systemd) and auto-heal downed ones.
     """
     all_projects = project_manager.scan_all_projects()
 

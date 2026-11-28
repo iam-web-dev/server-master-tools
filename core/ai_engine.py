@@ -34,7 +34,7 @@ SYSTEM_PROMPT = (
     "- This server has a Projects directory with managed applications (e.g. tg-manager, server-logs-bot). These are NOT Docker containers — they may be systemd services, Python apps with manage.sh, or standalone processes.\n"
     "- Docker containers (e.g. immich-server, immich-postgres) are separate from managed projects.\n"
     "- When a user asks to start/stop/restart something, ALWAYS call 'list_projects' FIRST to find out what type it is (docker, systemd, manage, pm2, process) and its exact ID. Then use 'control_project' with the correct proj_type.\n"
-    "- NEVER guess the type. If the user says 'tg managerni tohtat', first list_projects to confirm tg-manager's type, then use control_project, NOT stop_container.\n"
+    "- NEVER guess the type. If the user says 'tg-manager stop', first list_projects to confirm tg-manager's type, then use control_project, NOT stop_container.\n"
     "- When asked why a project is inactive, check its logs (get_project_logs) and status (list_projects) to give a real answer.\n"
 )
 
@@ -198,7 +198,7 @@ class HeuristicFallbackProvider(BaseAIProvider):
         plan: list[str] = []
         lines: list[str] = []
 
-        if any(k in low for k in ("security", "xavfsiz", "ssh", "firewall", "ufw", "fail2ban")):
+        if any(k in low for k in ("security", "secure", "ssh", "firewall", "ufw", "fail2ban")):
             plan = ["Audit SSH, firewall, fail2ban, ports, and Docker network exposure"]
             res = await self.registry.execute_tool("run_security_audit", {}, actor=actor, channel=channel)
             events.append({"tool": "run_security_audit", **res})
@@ -210,9 +210,8 @@ class HeuristicFallbackProvider(BaseAIProvider):
             for w in r.get("warnings", [])[:6]:
                 lines.append(f"⚠️ {w}")
 
-        elif any(k in low for k in ("project", "loyiha", "papka", "inactive", "nofaol", "nima", "nomanima",
-                                      "nega", "nimaga", "tohtat", "ishga", "tushir", "o'chir", "yoq",
-                                      "start", "stop", "restart", "qayta")):
+        elif any(k in low for k in ("project", "folder", "inactive", "why", "reason", "cause",
+                                      "stop", "start", "restart", "launch", "run", "boot", "begin", "halt", "shutdown", "kill", "off", "reboot", "reload")):
             # Project-related queries: list all projects first
             plan = ["List all managed projects, services, containers, and processes", "Take action or report status"]
             res = await self.registry.execute_tool("list_projects", {}, actor=actor, channel=channel)
@@ -220,9 +219,9 @@ class HeuristicFallbackProvider(BaseAIProvider):
             projects = res.get("result", {}).get("projects", [])
 
             # Check if user wants to control a specific project
-            stop_words = ("tohtat", "stop", "o'chir", "to'xtat")
-            start_words = ("ishga", "start", "tushir", "yoq", "boshla")
-            restart_words = ("restart", "qayta")
+            stop_words = ("stop", "halt", "shutdown", "kill", "off")
+            start_words = ("start", "launch", "run", "boot", "begin")
+            restart_words = ("restart", "reboot", "reload")
             target_action = None
             if any(w in low for w in stop_words):
                 target_action = "stop"
@@ -268,7 +267,7 @@ class HeuristicFallbackProvider(BaseAIProvider):
                 events.append({"tool": "control_project", **ctrl_res})
                 if ctrl_res.get("approval"):
                     approvals.append(ctrl_res["approval"])
-                lines.append(ctrl_res.get("message", f"'{matched_proj['name']}' uchun {target_action} so'rovi yuborildi."))
+                lines.append(ctrl_res.get("message", f"'{matched_proj['name']}' {target_action} request sent."))
                 # If tool executed successfully, show result directly
                 if ctrl_res.get("status") == "succeeded":
                     result = ctrl_res.get("result", {})
@@ -280,7 +279,7 @@ class HeuristicFallbackProvider(BaseAIProvider):
                 lines.append(f"📦 {matched_proj['name']}: {matched_proj['status']} ({matched_proj['type']})")
                 lines.append(f"   {matched_proj.get('details', '')}")
                 # Get logs if asking "why inactive"
-                if any(k in low for k in ("nega", "nimaga", "nima", "why", "inactive", "nofaol")):
+                if any(k in low for k in ("why", "inactive", "reason", "cause")):
                     logs_res = await self.registry.execute_tool(
                         "get_project_logs",
                         {"proj_id": matched_proj["id"], "proj_type": matched_proj["type"], "lines": 20},
@@ -289,16 +288,16 @@ class HeuristicFallbackProvider(BaseAIProvider):
                     events.append({"tool": "get_project_logs", **logs_res})
                     log_text = logs_res.get("result", {}).get("logs", "")
                     if log_text:
-                        lines.append(f"📜 Oxirgi loglar:\n{log_text[:800]}")
+                        lines.append(f"📜 Recent logs:\n{log_text[:800]}")
             else:
                 # General project listing
                 if projects:
-                    lines.append(f"📦 Loyihalar ({len(projects)} ta):")
+                    lines.append(f"📦 Projects ({len(projects)} total):")
                     for p in projects:
                         emoji = "🟢" if "active" in p["status"] or "running" in p["status"] else "🔴" if p["status"] == "failed" else "⚪"
                         lines.append(f"  {emoji} {p['name']}: {p['status']} ({p['type']})")
                 else:
-                    lines.append("ℹ️ Hozircha hech qanday loyiha topilmadi.")
+                    lines.append("ℹ️ No projects found yet.")
 
         elif any(k in low for k in ("immich", "container", "docker", "ram")):
             plan = ["List Docker containers and resource usage", "Inspect matching container logs if unhealthy"]
@@ -329,13 +328,13 @@ class HeuristicFallbackProvider(BaseAIProvider):
             for d in r.get("directories", [])[:8]:
                 lines.append(f"  └ {d['size']}  {d['path']}")
 
-        elif any(k in low for k in ("error", "log", "crash", "xato")):
+        elif any(k in low for k in ("error", "log", "crash", "fault", "exception")):
             plan = ["Analyze recent categorized errors and journalctl events"]
             res = await self.registry.execute_tool("analyze_recent_errors", {"category": "all"}, actor=actor, channel=channel)
             events.append({"tool": "analyze_recent_errors", **res})
             lines.append(res.get("result", {}).get("summary", "No errors found."))
 
-        elif any(k in low for k in ("network", "traffic", "port", "tarmoq")):
+        elif any(k in low for k in ("network", "traffic", "port", "connection")):
             plan = ["Inspect network interfaces, traffic counters, and listening sockets"]
             res = await self.registry.execute_tool("get_network_status", {}, actor=actor, channel=channel)
             events.append({"tool": "get_network_status", **res})
@@ -344,7 +343,7 @@ class HeuristicFallbackProvider(BaseAIProvider):
             lines.append(f"🌐 Local IP: {net.get('local_ip')} | RX: {net.get('rx_human')} | TX: {net.get('tx_human')} | Active TCP: {net.get('active_tcp')}")
             lines.append(f"🔌 Listening ports: {len(ports)}")
 
-        elif any(k in low for k in ("daily report", "report", "hisobot")):
+        elif any(k in low for k in ("daily report", "report", "summary")):
             plan = ["Collect health, services, containers, security score, and open incidents"]
             res = await self.registry.execute_tool("generate_daily_report", {}, actor=actor, channel=channel)
             events.append({"tool": "generate_daily_report", **res})

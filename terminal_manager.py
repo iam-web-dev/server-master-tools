@@ -11,14 +11,14 @@ from core.security import redact_secrets
 
 logger = logging.getLogger(__name__)
 
-# Adminlar bo'yicha joriy ishchi papka (Current Working Directory)
+# Current working directory for each user
 _user_cwds: dict[int, str] = {}
 DEFAULT_TIMEOUT = 60
 OUTPUT_LIMIT_CHARS = 3800
 
 
 def get_user_cwd(user_id: int | None = None) -> str:
-    """Foydalanuvchining joriy papkasini olish."""
+    """Get the current working directory of a user."""
     if user_id and user_id in _user_cwds:
         cwd = _user_cwds[user_id]
         if os.path.exists(cwd) and os.path.isdir(cwd):
@@ -27,7 +27,7 @@ def get_user_cwd(user_id: int | None = None) -> str:
 
 
 def reset_user_cwd(user_id: int):
-    """Foydalanuvchi papkasini boshlang'ichga qaytarish."""
+    """Reset a user's working directory to the initial state."""
     if user_id in _user_cwds:
         del _user_cwds[user_id]
 
@@ -38,19 +38,19 @@ async def execute_command(
     timeout: int = DEFAULT_TIMEOUT,
 ) -> tuple[str, bytes | None, str]:
     """
-    Linux buyrug'ini root huquqi bilan asinxron bajarish.
-    
-    Qaytaradi:
+    Execute a Linux command with root privileges asynchronously.
+
+    Returns:
         (formatted_text, file_bytes_if_large, current_cwd)
     """
     clean_cmd = command.strip()
     cwd = get_user_cwd(user_id)
 
     if not getattr(config, "TERMINAL_ENABLED", True):
-        return ("⛔️ Terminal moduli konfiguratsiya orqali o'chirilgan (TERMINAL_ENABLED=false).", None, cwd)
+        return ("⛔️ Terminal module is disabled via configuration (TERMINAL_ENABLED=false).", None, cwd)
 
     if not clean_cmd:
-        return ("⚠️ Bo'sh buyruq kiritildi.", None, cwd)
+        return ("⚠️ Empty command provided.", None, cwd)
 
     perm_level, safety_reason = check_terminal_command_safety(clean_cmd)
     if perm_level == PermissionLevel.RESTRICTED:
@@ -67,10 +67,10 @@ async def execute_command(
             )
         except Exception:
             pass
-        return (f"⛔️ <b>Xavfsizlik cheklovi (Level 3):</b> {html.escape(safety_reason)}", None, cwd)
+        return (f"⛔️ <b>Security restriction (Level 3):</b> {html.escape(safety_reason)}", None, cwd)
 
-    # cd buyrug'ini tekshirish va kuzatish uchun bash skript wrap qilamiz
-    # Marker yordamida buyruq yakunlanganidan keyingi joriy papkani aniqlaymiz
+    # Wrap the command in a bash script to check and track the cd command
+    # Determine the current directory after command completion using a marker
     cwd_marker = "__MASTER_BOT_CWD_MARKER__"
     wrapped_cmd = f"{clean_cmd}\n__RET=$?\necho '{cwd_marker}'\npwd\nexit $__RET"
 
@@ -101,19 +101,19 @@ async def execute_command(
             except Exception:
                 pass
         return (
-            f"⏱ <b>Xatolik: Buyruq vaqti tugadi (Timeout: {timeout}s)!</b>\n"
-            f"Buyruq fonga o'tkazilmagan yoki qotib qolgan.",
+            f"⏱ <b>Error: Command timeout (Timeout: {timeout}s)!</b>\n"
+            "Command was not executed or hung.",
             None,
             cwd,
         )
     except Exception as e:
-        return (f"❌ <b>Buyruqni bajarishda xatolik:</b>\n<code>{html.escape(str(e))}</code>", None, cwd)
+        return (f"❌ <b>Error executing command:</b>\n<code>{html.escape(str(e))}</code>", None, cwd)
 
     raw_stdout = stdout_bytes.decode("utf-8", errors="replace")
     raw_stderr = stderr_bytes.decode("utf-8", errors="replace")
     return_code = proc.returncode if proc else 0
 
-    # CWD markerini tekshirib yangi papkani olamiz
+    # Check the CWD marker and get the new directory
     new_cwd = cwd
     actual_stdout = raw_stdout
     if cwd_marker in raw_stdout:
@@ -150,25 +150,25 @@ async def execute_command(
 
     status_icon = "✅" if return_code == 0 else f"❌ (Exit code: {return_code})"
 
-    # Katta hajmdagi chiqishni tekshirish
+    # Check for large output
     if len(full_output) > OUTPUT_LIMIT_CHARS:
         file_bytes = full_output.encode("utf-8")
         preview = full_output[:1200]
         text = (
-            f"💻 <b>BUYRUQ NATIJASI ({status_icon})</b>\n"
-            f"📁 <b>Papka:</b> <code>{new_cwd}</code>\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"<pre>{html.escape(preview)}\n... [Chiqish juda katta ({len(full_output)} belgi)]</pre>\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"📎 <i>To'liq natija .txt fayl sifatida biriktirildi.</i>"
+            f"💻 <b>COMMAND RESULT ({status_icon})</b>\n"
+            f"📁 <b>Directory:</b> <code>{new_cwd}</code>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"<pre>{html.escape(preview)}\n... [Output exceeds limit ({len(full_output)} characters)]</pre>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"📎 <i>Full result attached as .txt file.</i>"
         )
         return (text, file_bytes, new_cwd)
     else:
-        content = full_output if full_output.strip() else "(Natija bo'sh / No output)"
+        content = full_output if full_output.strip() else "(No output / No result)"
         text = (
-            f"💻 <b>BUYRUQ NATIJASI ({status_icon})</b>\n"
-            f"📁 <b>Papka:</b> <code>{new_cwd}</code>\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"💻 <b>COMMAND RESULT ({status_icon})</b>\n"
+            f"📁 <b>Directory:</b> <code>{new_cwd}</code>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
             f"<pre>{html.escape(content)}</pre>"
         )
         return (text, None, new_cwd)

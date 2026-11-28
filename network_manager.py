@@ -9,12 +9,12 @@ logger = logging.getLogger(__name__)
 
 def get_listening_ports() -> list[dict]:
     """
-    Serverda hozirda eshitilayotgan (LISTEN) barcha portlar ro'yxatini olish.
+    Get a list of all currently listening (LISTEN) ports on the server.
     """
     ports = []
     out = ""
 
-    # 1. ss orqali sinab ko'ramiz
+    # 1. Try using ss
     if shutil.which("ss"):
         try:
             res = subprocess.run(
@@ -25,9 +25,9 @@ def get_listening_ports() -> list[dict]:
             )
             out = res.stdout
         except Exception as e:
-            logger.warning(f"ss buyrug'ini bajarishda xato: {e}")
+            logger.warning(f"Error executing ss command: {e}")
 
-    # 2. netstat orqali fallback
+    # 2. Fallback to netstat
     if not out and shutil.which("netstat"):
         try:
             res = subprocess.run(
@@ -55,7 +55,7 @@ def get_listening_ports() -> list[dict]:
         proto = parts[0].lower()
         local_addr = parts[4] if len(parts) >= 5 else ""
 
-        # Port va IP ni ajratamiz
+        # Extract port and IP
         port_num = 0
         ip_addr = "*"
         if ":" in local_addr:
@@ -65,7 +65,7 @@ def get_listening_ports() -> list[dict]:
             except ValueError:
                 continue
 
-        # Jarayon nomi va PID ni ajratamiz (masalan: users:(("nginx",pid=123,fd=6)))
+        # Extract process name and PID (example: users:(("nginx",pid=123,fd=6)))
         proc_name = "-"
         pid_str = "-"
         users_part = " ".join(parts[5:]) if len(parts) > 5 else ""
@@ -79,7 +79,7 @@ def get_listening_ports() -> list[dict]:
                 if p_match:
                     pid_str = p_match.group(1)
         elif "/" in parts[-1]:
-            # netstat formati: 1234/nginx
+            # netstat format: 1234/nginx
             p_parts = parts[-1].split("/", 1)
             pid_str = p_parts[0]
             proc_name = p_parts[1]
@@ -92,7 +92,7 @@ def get_listening_ports() -> list[dict]:
             "proc": proc_name,
         })
 
-    # Portlar bo'yicha saralaymiz va unikal qilamiz
+    # Sort and make unique by port
     seen = set()
     unique_ports = []
     for p in sorted(ports, key=lambda x: x["port"]):
@@ -105,19 +105,19 @@ def get_listening_ports() -> list[dict]:
 
 
 def format_listening_ports() -> str:
-    """Ochiq portlarni chiroyli HTML jadval ko'rinishida formatlash."""
+    """Format open ports as a pretty HTML table."""
     ports = get_listening_ports()
     if not ports:
         return (
-            "🌐 <b>TARMOQ VA OCHIQ PORTLAR:</b>\n"
+            "🌐 <b>NETWORK AND OPEN PORTS:</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "ℹ️ Hozirda eshitilayotgan faol ochiq portlar topilmadi yoki huquq yetarli emas."
+            "ℹ️ No active listening ports found or insufficient permissions."
         )
 
     lines = [
-        "🌐 <b>SERVERDA ESHITILAYOTGAN FAOL PORTLAR:</b>",
+        "🌐 <b>ACTIVE LISTENING PORTS ON SERVER:</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        "<code>PORT    PROTO  JARAYON (PID)</code>",
+        "<code>PORT    PROTO  PROCESS (PID)</code>",
         "<code>-------------------------------</code>",
     ]
 
@@ -128,5 +128,5 @@ def format_listening_ports() -> str:
         lines.append(f"<code>{port_s} {proto_s} {proc_info[:16]}</code>")
 
     lines.append("━━━━━━━━━━━━━━━━━━━━")
-    lines.append(f"📊 Jami ochiq portlar: <b>{len(ports)}</b> ta")
+    lines.append(f"📊 Total ports: <b>{len(ports)}</b>")
     return "\n".join(lines)

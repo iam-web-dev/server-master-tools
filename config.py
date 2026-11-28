@@ -1,64 +1,64 @@
 import os
 from dotenv import load_dotenv
 
-# .env faylini yuklash
+# Load .env file
 load_dotenv()
 
 # Telegram Bot Token
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
-# Admin autentifikatsiyasi uchun Login va Parol
+# Login and Password for Admin Authentication
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin").strip()
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123").strip()
 
-# Kuzatiladigan servislar yoki jarayonlar ro'yxati (vergul bilan ajratilgan)
-# Masalan: nginx,docker,postgresql,mysql,redis,ssh,tg-manager,server-master-bot
+# List of monitored services or processes (comma-separated)
+# Example: nginx,docker,postgresql,mysql,redis,ssh,tg-manager,server-master-bot
 raw_services = os.getenv("MONITORED_SERVICES", "tg-manager,server-master-bot,nginx,docker,postgresql,mysql,redis,ssh")
 MONITORED_SERVICES = [s.strip() for s in raw_services.split(",") if s.strip()]
 
-# Kuzatish oralig'i (soniyalarda, default: 20 soniya)
+# Monitoring interval (in seconds, default: 20 seconds)
 CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "20"))
 
-# Resurslar bo'yicha ogohlantirish (Alert) chegaralari (foizda / °C)
+# Resource threshold alerts (percentage / °C)
 CPU_THRESHOLD = float(os.getenv("CPU_THRESHOLD", "90.0"))
 RAM_THRESHOLD = float(os.getenv("RAM_THRESHOLD", "92.0"))
 DISK_THRESHOLD = float(os.getenv("DISK_THRESHOLD", "92.0"))
 TEMP_THRESHOLD = float(os.getenv("TEMP_THRESHOLD", "80.0"))
 
-# Kuzatiladigan log fayllar (vergul bilan ajratilgan)
+# Monitored log files (comma-separated)
 raw_logs = os.getenv("WATCH_LOG_FILES", "logs/server_activity.log,logs/server_errors.log")
 WATCH_LOG_FILES = [f.strip() for f in raw_logs.split(",") if f.strip()]
 
-# Kuzatiladigan log kategoriyalari (security, system, error)
-# Odatiy kichik warninglar va info amallar spam bo'lmasligi uchun standart holatda o'chirilgan
+# Monitored log categories (security, system, error)
+# Default minor warnings and info actions are disabled to prevent spam
 raw_categories = os.getenv(
     "WATCH_LOG_CATEGORIES", "security,system,error"
 )
 WATCH_LOG_CATEGORIES = set(c.strip().lower() for c in raw_categories.split(",") if c.strip())
 
-# Minimal alert jiddiylik darajasi: CRITICAL, HIGH, WARNING, INFO
-# Faqat shu va undan yuqori darajadagi xabarlar adminga push-bildirishnoma sifatida boradi
+# Minimum alert severity level: CRITICAL, HIGH, WARNING, INFO
+# Only messages at this level or higher will be sent as push notifications to the admin
 MIN_ALERT_SEVERITY = os.getenv("MIN_ALERT_SEVERITY", "HIGH").strip().upper()
 
-# Mayda warning va notificationlarni push alertdan o'chirish (True / False)
+# Disable push alerts for minor warnings and notifications (True / False)
 SILENCE_MINOR_WARNINGS = os.getenv("SILENCE_MINOR_WARNINGS", "true").strip().lower() in ("true", "1", "yes")
 
-# Maxsus foydalanuvchi kalit so'zlari (qo'shimcha kuzatilishi kerak bo'lgan so'zlar)
+# Custom user keywords (additional words to be monitored)
 raw_custom_kw = os.getenv("CUSTOM_LOG_KEYWORDS", "")
 CUSTOM_LOG_KEYWORDS = [k.strip().lower() for k in raw_custom_kw.split(",") if k.strip()]
 
-# Systemd journalctl orqali butun server hodisalarini kuzatish (True / False)
+# Monitor system-wide events via systemd journalctl (True / False)
 ENABLE_JOURNALCTL = os.getenv("ENABLE_JOURNALCTL", "true").strip().lower() in ("true", "1", "yes")
 
-# Bir xil loglar takrorlanganda spam bo'lmasligi uchun cheklov (soniya)
+# Throttling limit for repeating logs to prevent spam (seconds)
 LOG_THROTTLE_SECONDS = int(os.getenv("LOG_THROTTLE_SECONDS", "180"))
 
-# Loyihalar joylashgan asosiy papka
+# Main directory where projects are located
 PROJECTS_DIR = os.getenv("PROJECTS_DIR", "/home/server/Projects").strip()
 
-# E'tiborga olinmaydigan (ignorable / spam) log patternlari ro'yxati
+# List of ignorable (spam) log patterns
 IGNORE_LOG_PATTERNS = [
-    # Tizim va fondagi odatiy hodisalar
+    # Usual system and background events
     "session opened for user",
     "session closed for user",
     "new session ",
@@ -76,7 +76,7 @@ IGNORE_LOG_PATTERNS = [
     "polkit",
     "dbus-daemon",
     "dbus.socket",
-    # Foydalanuvchi systemd sessiya shovqinlari (--user)
+    # User systemd session noise (--user)
     "exit.target",
     "exit the session",
     "main user target",
@@ -95,7 +95,7 @@ IGNORE_LOG_PATTERNS = [
     "reached target default.target",
     "stopped target ",
     "systemd-exit.service",
-    # Tizim fon servislari (odatiy shovqinlar)
+    # System background services (usual noise)
     "rtkit-daemon",
     "wpa_supplicant",
     "avahi-daemon",
@@ -109,7 +109,7 @@ IGNORE_LOG_PATTERNS = [
     "accounts-daemon",
     "modemmanager",
     "server-master-bot",
-    # Python & kutubxona ogohlantirishlari (warnings)
+    # Python & library warnings
     "deprecationwarning",
     "userwarning",
     "futurewarning",
@@ -117,7 +117,7 @@ IGNORE_LOG_PATTERNS = [
     "urllib3",
     "greenlet",
     "greenlet_spawn",
-    # Telegram bot vaqtinchalik tarmoq retrylari
+    # Telegram bot temporary network retries
     "telegramretryafter",
     "telegramnetworkerror",
     "clientoserror: [errno 104]",
@@ -126,18 +126,18 @@ IGNORE_LOG_PATTERNS = [
     "failed to fetch updates",
     "conflict: terminated by other getupdates",
     "request timeout error",
-    # Kichik xatolar / shovqinlar
+    # Minor errors / noise
     "temporary failure in name resolution",
     "no matching distribution found",
     "getpeername: transport endpoint is not connected",
     "could not find a version that satisfies",
 ]
 
-# Vaqt mintaqasi
-TIMEZONE = os.getenv("TIMEZONE", "Asia/Tashkent")
+# Timezone
+TIMEZONE = os.getenv("TIMEZONE", "UTC")
 
 # ==========================================
-# XAVFSIZLIK VA RUXSATLAR (SECURITY & AUTH)
+# SECURITY & AUTH
 # ==========================================
 _raw_allowed_ids = os.getenv("ALLOWED_TELEGRAM_IDS", "").strip()
 ALLOWED_TELEGRAM_IDS: set[int] = set()
@@ -152,7 +152,7 @@ APPROVAL_TTL_SECONDS = int(os.getenv("APPROVAL_TTL_SECONDS", "300"))
 TERMINAL_ENABLED = os.getenv("TERMINAL_ENABLED", "true").strip().lower() in ("true", "1", "yes")
 
 # ==========================================
-# MA'LUMOTLAR BAZASI VA AGENT GATEWAY
+# DATABASE AND AGENT GATEWAY
 # ==========================================
 DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(__file__), "data", "server_master.db")).strip()
 
@@ -172,7 +172,7 @@ DASHBOARD_CORS_ORIGINS = [
 ]
 
 # ==========================================
-# AI ENGINE KONFIGURATSIYASI
+# AI ENGINE CONFIGURATION
 # ==========================================
 AI_PROVIDER = os.getenv("AI_PROVIDER", "openai_compatible").strip().lower()
 AI_API_BASE_URL = os.getenv("AI_API_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
@@ -186,7 +186,7 @@ CF_AI_API_TOKEN = os.getenv("CF_AI_API_TOKEN", "").strip()
 CF_AI_MODEL = os.getenv("CF_AI_MODEL", "@cf/meta/llama-3.1-70b-instruct").strip()
 
 # ==========================================
-# INCIDENT VA TIKLANISH (INCIDENTS & RECOVERY)
+# INCIDENTS & RECOVERY
 # ==========================================
 INCIDENT_COOLDOWN_SECONDS = int(os.getenv("INCIDENT_COOLDOWN_SECONDS", "300"))
 RECOVERY_MAX_RESTARTS_PER_HOUR = int(os.getenv("RECOVERY_MAX_RESTARTS_PER_HOUR", "3"))

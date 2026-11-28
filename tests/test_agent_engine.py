@@ -48,14 +48,14 @@ class TestAgentEngine(unittest.IsolatedAsyncioTestCase):
                 "total_projects": 2,
                 "details_text": "• tg-manager (running)\n• recasaos (running)",
             }
-            reply = await agent_engine.ServerMasterAgent.process_user_query("qanday projectlar run bolyapti")
-            self.assertIn("Jami aniqlangan loyihalar:</b> 2 ta", reply)
+            reply = await agent_engine.ServerMasterAgent.process_user_query("what projects are running")
+            self.assertIn("Total projects found:</b> 2", reply)
             self.assertIn("tg-manager", reply)
 
     async def test_process_user_query_stop(self):
         with patch("agent_engine.agent_tool_stop_project", new_callable=AsyncMock) as mock_stop:
             mock_stop.return_value = {"success": True, "message": "Stopped tg-manager"}
-            reply = await agent_engine.ServerMasterAgent.process_user_query("tg-manager ni stop qil")
+            reply = await agent_engine.ServerMasterAgent.process_user_query("tg-manager stop")
             self.assertEqual(reply, "Stopped tg-manager")
 
 

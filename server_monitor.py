@@ -15,14 +15,14 @@ import config
 
 logger = logging.getLogger(__name__)
 
-# Statik apparat ma'lumotlari va SMART disk harorati uchun kesh
+# Cache for static hardware info and SMART disk temperatures
 _STATIC_HW_CACHE: dict = {}
 _DISK_TEMP_CACHE: dict = {"ts": 0.0, "data": []}
-_DISK_TEMP_CACHE_TTL = 60.0  # soniya
+_DISK_TEMP_CACHE_TTL = 60.0  # seconds
 
 
 def format_bytes(num_bytes: float) -> str:
-    """Baytlarni tushunarli B / KB / MB / GB / TB formatiga o'tkazish."""
+    """Convert bytes to a human-readable B / KB / MB / GB / TB format."""
     try:
         val = float(num_bytes)
     except (TypeError, ValueError):
@@ -39,21 +39,21 @@ def format_bytes(num_bytes: float) -> str:
 
 
 def get_load_status(load1: float, cores: int) -> str:
-    """Load Average ko'rsatkichini CPU yadrolar soniga nisbatan tushunarli holatga aylantirish."""
+    """Convert Load Average to a human-readable status relative to the number of CPU cores."""
     safe_cores = max(1, cores or 1)
     ratio = load1 / safe_cores
     if ratio < 0.5:
-        return "🟢 Yengil"
+        return "🟢 Light"
     if ratio < 0.85:
-        return "🟡 O'rtacha"
+        return "🟡 Moderate"
     if ratio < 1.2:
-        return "🟠 Yuqori"
-    return "🔴 Haddan tashqari"
+        return "🟠 High"
+    return "🔴 Extreme"
 
 
 def get_cpu_percent(sample_duration: float = 0.2) -> float:
     """
-    /proc/stat orqali protsessor (CPU) dan foydalanish foizini hisoblash.
+    Calculate CPU usage percentage via /proc/stat.
     """
     try:
         with open("/proc/stat", "r") as f:
@@ -69,13 +69,13 @@ def get_cpu_percent(sample_duration: float = 0.2) -> float:
         usage = 100.0 * (1.0 - idle_delta / total_delta)
         return max(0.0, min(100.0, round(usage, 1)))
     except Exception as e:
-        logger.warning(f"CPU foizini hisoblashda xatolik: {e}")
+        logger.warning(f"Error calculating CPU usage: {e}")
         return 0.0
 
 
 def get_load_average() -> tuple[float, float, float]:
     """
-    Tizim yuklamasi (Load Average: 1, 5, 15 daqiqa).
+    System load (Load Average: 1, 5, 15 minutes).
     """
     try:
         load1, load5, load15 = os.getloadavg()
@@ -91,7 +91,7 @@ def get_load_average() -> tuple[float, float, float]:
 
 def get_memory_usage() -> dict:
     """
-    Operativ xotira (RAM) va Swap dan foydalanish statistikasi.
+    RAM and Swap usage statistics.
     """
     mem = {}
     try:
@@ -133,7 +133,7 @@ def get_memory_usage() -> dict:
             "swap_percent": round(swap_percent, 1),
         }
     except Exception as e:
-        logger.warning(f"Xotira statistikasini olishda xato: {e}")
+        logger.warning(f"Error fetching memory statistics: {e}")
         return {
             "total_mb": 0.0,
             "used_mb": 0.0,
@@ -151,7 +151,7 @@ def get_memory_usage() -> dict:
 
 def get_disk_usage(path: str = "/") -> dict:
     """
-    Disk xotirasidan foydalanish ko'rsatkichlari.
+    Disk space usage metrics.
     """
     try:
         usage = shutil.disk_usage(path)
@@ -166,13 +166,13 @@ def get_disk_usage(path: str = "/") -> dict:
             "percent": round(percent, 1),
         }
     except Exception as e:
-        logger.warning(f"Disk statistikasini olishda xato: {e}")
+        logger.warning(f"Error fetching disk statistics: {e}")
         return {"total_gb": 0.0, "used_gb": 0.0, "free_gb": 0.0, "percent": 0.0}
 
 
 def get_all_disks_usage() -> list[dict]:
     """
-    Barcha haqiqiy ulangan disk bo'limlari (/, /home, /mnt/... va h.k.) statistikasi.
+    Statistics for all actual mounted disk partitions (/, /home, /mnt/..., etc.).
     """
     disks = []
     seen_devs = set()
@@ -199,7 +199,7 @@ def get_all_disks_usage() -> list[dict]:
                     usage = shutil.disk_usage(mount)
                 except Exception:
                     continue
-                if usage.total < 100 * 1024 * 1024:  # < 100 MB bo'lgan kichik boot bo'limlarni o'tkazamiz
+                if usage.total < 100 * 1024 * 1024:  # skip small boot partitions < 100 MB
                     continue
                 seen_devs.add(dev)
                 disks.append({
@@ -212,7 +212,7 @@ def get_all_disks_usage() -> list[dict]:
                     "percent": round((usage.used / usage.total * 100) if usage.total > 0 else 0.0, 1),
                 })
     except Exception as e:
-        logger.debug(f"Disk bo'limlarini o'qishda xatolik: {e}")
+        logger.debug(f"Error reading disk partitions: {e}")
 
     if not disks:
         root = get_disk_usage("/")
@@ -224,7 +224,7 @@ def get_all_disks_usage() -> list[dict]:
 
 def get_physical_disks() -> list[dict]:
     """
-    Fizik disklar (HDD/SSD/NVMe) ro'yxati, modeli va hajmi.
+    List of physical disks (HDD/SSD/NVMe), including model and size.
     """
     disks = []
     try:
@@ -274,15 +274,15 @@ def get_physical_disks() -> list[dict]:
                 "type": disk_type,
             })
     except Exception as e:
-        logger.debug(f"Fizik disklarni o'qishda xatolik: {e}")
+        logger.debug(f"Error reading physical disks: {e}")
     return disks
 
 
 def get_cpu_specs() -> dict:
     """
-    Protsessor (CPU) modeli, yadrolar soni, joriy va maksimal chastotasi.
+    CPU model, number of cores, current and maximum frequency.
     """
-    model = platform.processor() or "Noma'lum CPU"
+    model = platform.processor() or "Unknown CPU"
     cores = os.cpu_count() or 1
     physical_cores = cores
     mhz_values = []
@@ -308,7 +308,7 @@ def get_cpu_specs() -> dict:
     except Exception:
         pass
 
-    # Live chastota (cpufreq mavjud bo'lsa aniqroq)
+    # Live frequency (more accurate if cpufreq is available)
     cur_mhz = round(sum(mhz_values) / len(mhz_values), 0) if mhz_values else 0.0
     max_mhz = 0.0
     freq_files = sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq"))
@@ -349,7 +349,7 @@ def get_cpu_specs() -> dict:
 
 def get_system_hardware_info() -> dict:
     """
-    Server/kompyuter modeli, ishlab chiqaruvchi va GPU ma'lumotlari (keshlanadi).
+    Server/computer model, manufacturer, and GPU information (cached).
     """
     if _STATIC_HW_CACHE:
         return dict(_STATIC_HW_CACHE)
@@ -395,7 +395,7 @@ def get_system_hardware_info() -> dict:
 
 def get_uptime() -> str:
     """
-    Server qancha vaqtdan beri uzluksiz ishlab turganini (Uptime) aniqlash.
+    Determine how long the server has been running (Uptime).
     """
     try:
         with open("/proc/uptime", "r") as f:
@@ -407,20 +407,20 @@ def get_uptime() -> str:
 
         parts = []
         if days > 0:
-            parts.append(f"{days} kun")
+            parts.append(f"{days} days")
         if hours > 0:
-            parts.append(f"{hours} soat")
+            parts.append(f"{hours} hours")
         if minutes > 0:
-            parts.append(f"{minutes} daqiqa")
-        parts.append(f"{secs} soniya")
+            parts.append(f"{minutes} minutes")
+        parts.append(f"{secs} seconds")
         return " ".join(parts)
     except Exception:
-        return "Noma'lum"
+        return "Unknown"
 
 
 def get_system_info() -> dict:
     """
-    Operatsion tizim va arxitektura ma'lumotlari.
+    Operating system and architecture information.
     """
     distro = "Linux"
     if os.path.exists("/etc/os-release"):
@@ -443,7 +443,7 @@ def get_system_info() -> dict:
 
 def get_network_io() -> dict:
     """
-    Tarmoq orqali qabul qilingan va uzatilgan trafik hajmi (MB).
+    Network traffic volume received and transmitted (MB).
     """
     try:
         rx_bytes, tx_bytes = 0, 0
@@ -470,13 +470,13 @@ def get_network_io() -> dict:
 
 def get_network_details() -> dict:
     """
-    Tarmoq trafigi (tushunarli formatda), lokal IP va faol TCP ulanishlar soni.
+    Network traffic (in human-readable format), local IP, and count of active TCP connections.
     """
     io = get_network_io()
     rx_bytes = io.get("rx_bytes", 0)
     tx_bytes = io.get("tx_bytes", 0)
 
-    local_ip = "Noma'lum"
+    local_ip = "Unknown"
     primary_iface = ""
     try:
         res = subprocess.run(
@@ -495,7 +495,7 @@ def get_network_details() -> dict:
                         primary_iface = iface
                         local_ip = ip_cidr
                         break
-                    elif local_ip == "Noma'lum":
+                    elif local_ip == "Unknown":
                         primary_iface = iface
                         local_ip = ip_cidr
     except Exception:
@@ -531,7 +531,7 @@ def get_network_details() -> dict:
 
 
 def _temp_icon(temp_c: float, max_c: float | None = None, is_disk: bool = False) -> str:
-    """Harorat qiymatiga ko'ra holat belgisi."""
+    """Status icon based on temperature value."""
     warn = 50.0 if is_disk else 68.0
     crit = 60.0 if is_disk else 82.0
     if max_c and not is_disk and max_c > 30:
@@ -546,7 +546,7 @@ def _temp_icon(temp_c: float, max_c: float | None = None, is_disk: bool = False)
 
 def _get_disk_smart_temperatures() -> list[dict]:
     """
-    Fizik disklarning SMART haroratini o'qish (60 soniya kesh bilan).
+    Read SMART temperatures of physical disks (with 60-second caching).
     """
     now = time.time()
     if now - _DISK_TEMP_CACHE["ts"] < _DISK_TEMP_CACHE_TTL and _DISK_TEMP_CACHE["data"]:
@@ -579,7 +579,7 @@ def _get_disk_smart_temperatures() -> list[dict]:
                     if attr.get("id") in (194, 190):  # Temperature_Celsius / Airflow_Temperature_Cel
                         raw_val = attr.get("raw", {}).get("value")
                         if raw_val is not None:
-                            # Ba'zi disklar packed raw (masalan 35 | min/max) qaytaradi, quyi 8 bit haqiqiy °C
+                            # Some disks return packed raw (e.g., 35 | min/max), low 8 bits is real °C
                             candidate = int(raw_val) & 0xFF
                             if 5 <= candidate <= 100:
                                 temp_val = float(candidate)
@@ -603,7 +603,7 @@ def _get_disk_smart_temperatures() -> list[dict]:
 
 def get_temperatures(hwmon_root: str = "/sys/class/hwmon", thermal_root: str = "/sys/class/thermal") -> dict:
     """
-    Serverdagi CPU, Disk, GPU, tizim platalari harorati va ventilyator (Fan) tezligini o'qish.
+    Read CPU, Disk, GPU, motherboard temperatures and fan speeds on the server.
     """
     cpu_temps: list[dict] = []
     gpu_temps: list[dict] = []
@@ -626,7 +626,7 @@ def get_temperatures(hwmon_root: str = "/sys/class/hwmon", thermal_root: str = "
                 except Exception:
                     pass
 
-            # Harorat sensorlari
+            # Temperature sensors
             for inp_path in sorted(glob.glob(os.path.join(hw_dir, "temp*_input"))):
                 prefix = inp_path[:-len("_input")]
                 try:
@@ -663,7 +663,7 @@ def get_temperatures(hwmon_root: str = "/sys/class/hwmon", thermal_root: str = "
                             pass
 
                 d_low = driver.lower()
-                # AMD Family 15h/16h k10temp idle vaqtida Tctl 0..15°C ko'rsatishi xususiyati
+                # AMD Family 15h/16h k10temp property of reporting Tctl 0..15°C when idle
                 is_tctl_idle = d_low == "k10temp" and temp_c < 15.0
                 if not is_tctl_idle:
                     valid_physical_temps.append(temp_c)
@@ -684,7 +684,7 @@ def get_temperatures(hwmon_root: str = "/sys/class/hwmon", thermal_root: str = "
                 else:
                     other_temps.append(entry)
 
-            # Ventilyator (Fan) RPM sensorlari
+            # Fan RPM sensors
             for fan_path in sorted(glob.glob(os.path.join(hw_dir, "fan*_input"))):
                 try:
                     with open(fan_path, "r") as f:
@@ -735,7 +735,7 @@ def get_temperatures(hwmon_root: str = "/sys/class/hwmon", thermal_root: str = "
             except Exception:
                 pass
 
-    # 3. Disk SMART haroratlari
+    # 3. Disk SMART temperatures
     disk_temps = _get_disk_smart_temperatures()
     for dt in disk_temps:
         valid_physical_temps.append(dt["temp_c"])
@@ -779,17 +779,17 @@ def get_temperatures(hwmon_root: str = "/sys/class/hwmon", thermal_root: str = "
 
 def format_temp_summary(temps: dict) -> list[str]:
     """
-    Harorat ma'lumotlarini foydalanuvchi uchun tushunarli satrlarga formatlash.
+    Format temperature data into human-readable strings for the user.
     """
     lines: list[str] = []
     for c in temps.get("cpu_temps", [])[:3]:
         if c.get("is_tctl_idle"):
-            max_info = f" | Chegara: {c['max_c']:.0f}°C" if c.get("max_c") else ""
+            max_info = f" | Limit: {c['max_c']:.0f}°C" if c.get("max_c") else ""
             lines.append(
-                f"   └ CPU: 🟢 <code>Normal / Salqin</code> (Tctl: <code>{c['temp_c']}°C</code>{max_info})"
+                f"   └ CPU: 🟢 <code>Normal / Cool</code> (Tctl: <code>{c['temp_c']}°C</code>{max_info})"
             )
         else:
-            max_info = f" / maks {c['max_c']:.0f}°C" if c.get("max_c") else ""
+            max_info = f" / max {c['max_c']:.0f}°C" if c.get("max_c") else ""
             lines.append(
                 f"   └ {html.escape(c['label'])}: {c['status_icon']} <code>{c['temp_c']}°C</code>{max_info}"
             )
@@ -809,13 +809,13 @@ def format_temp_summary(temps: dict) -> list[str]:
         lines.append(f"   └ Fan ({html.escape(fan['label'])}): 💨 <code>{fan['rpm']} RPM</code>")
 
     if not lines:
-        lines.append("   └ <i>Harorat datchiklari topilmadi (yoki virtual muhit)</i>")
+        lines.append("   └ <i>Temperature sensors not found (or virtual environment)</i>")
     return lines
 
 
 def get_top_processes(n: int = 7) -> list[dict]:
     """
-    Eng ko'p CPU va RAM ishlatayotgan jarayonlarni aniqlash.
+    Identify processes using the most CPU and RAM.
     """
     processes = []
     try:
@@ -836,17 +836,17 @@ def get_top_processes(n: int = 7) -> list[dict]:
                     "comm": parts[3],
                 })
     except Exception as e:
-        logger.warning(f"Top jarayonlarni olishda xatolik: {e}")
+        logger.warning(f"Error fetching top processes: {e}")
     return processes
 
 
 def check_service_status(service_name: str) -> dict:
     """
-    Biror servis yoki jarayon holatini tekshirish.
+    Check the status of a service or process.
     """
     clean_name = service_name.replace(".service", "").strip()
 
-    # 1. systemctl orqali tekshirish
+    # 1. Check via systemctl
     try:
         res = subprocess.run(
             ["systemctl", "is-active", service_name],
@@ -858,7 +858,7 @@ def check_service_status(service_name: str) -> dict:
         err = res.stderr.strip()
         if "not been booted with systemd" not in err and "not been booted with systemd" not in out:
             if out == "active":
-                return {"name": clean_name, "status": "active", "type": "systemd", "details": "Faol ishlab turibdi"}
+                return {"name": clean_name, "status": "active", "type": "systemd", "details": "Running"}
             elif out == "failed":
                 err_log = ""
                 try:
@@ -875,35 +875,35 @@ def check_service_status(service_name: str) -> dict:
                     "name": clean_name,
                     "status": "failed",
                     "type": "systemd",
-                    "details": err_log or "Servis ishlamay qoldi (failed)",
+                    "details": err_log or "Service failed",
                 }
             elif out in ("inactive", "deactivating"):
-                return {"name": clean_name, "status": "inactive", "type": "systemd", "details": "Servis to'xtatilgan"}
+                return {"name": clean_name, "status": "inactive", "type": "systemd", "details": "Service stopped"}
     except Exception:
         pass
 
-    # 2. Process (ps) orqali tekshirish
+    # 2. Check via Process (ps)
     try:
         res = subprocess.run(["ps", "-eo", "comm,args"], capture_output=True, text=True, timeout=2)
         lines = res.stdout.lower()
         for line in lines.split("\n"):
             if clean_name.lower() in line and "ps -eo" not in line and "check_service" not in line:
-                return {"name": clean_name, "status": "active", "type": "process", "details": "Jarayon faol"}
-        return {"name": clean_name, "status": "inactive", "type": "process", "details": "Jarayon topilmadi"}
+                return {"name": clean_name, "status": "active", "type": "process", "details": "Process active"}
+        return {"name": clean_name, "status": "inactive", "type": "process", "details": "Process not found"}
     except Exception as e:
         return {"name": clean_name, "status": "unknown", "type": "unknown", "details": str(e)}
 
 
 def check_all_services(services: list[str]) -> list[dict]:
-    """Barcha monitoring qilinadigan servislarni tekshirish."""
+    """Check all services under monitoring."""
     return [check_service_status(s) for s in services]
 
 
 # =====================================================================
-# KENGAYTIRILGAN LOG VA SERVER HARAKATLARINI TAHLIL QILISH (CLASSIFIER)
+# EXTENDED LOG AND SERVER ACTIVITY ANALYSIS (CLASSIFIER)
 # =====================================================================
 def is_ignorable_log_line(line_lower: str) -> bool:
-    """Ahamiyatsiz, vaqtinchalik yoki shovqinli (spam) loglarni chetlatish."""
+    """Filter out insignificant, transient, or noisy log lines."""
     for pattern in getattr(config, "IGNORE_LOG_PATTERNS", []):
         if pattern in line_lower:
             return True
@@ -912,17 +912,17 @@ def is_ignorable_log_line(line_lower: str) -> bool:
 
 def _is_system_journal_entry_ignored(obj: dict) -> bool:
     """
-    Journalctl JSON yozuvi foydalanuvchi sessiyasi shovqini yoki botning o'z logi ekanligini tekshirish.
+    Check if a Journalctl JSON entry is noise from a user session or the bot's own log.
     """
     ident = str(obj.get("SYSLOG_IDENTIFIER") or obj.get("_COMM") or "").lower()
     unit = str(obj.get("_SYSTEMD_UNIT") or "").lower()
     user_unit = str(obj.get("_SYSTEMD_USER_UNIT") or "").lower()
 
-    # Botning o'z loglari qayta alert bo'lmasligi uchun
+    # Prevent recursive alerting from bot's own logs
     if "server-master-bot" in ident or "server-master-bot" in unit:
         return True
 
-    # Foydalanuvchi systemd (--user) sessiya loglari (masalan: systemd[3991]: Reached target shutdown.target)
+    # User systemd (--user) session logs (e.g., systemd[3991]: Reached target shutdown.target)
     if user_unit:
         return True
 
@@ -931,7 +931,7 @@ def _is_system_journal_entry_ignored(obj: dict) -> bool:
     if ident in ("systemd", "(sd-pam)") and pid != "1" and uid not in ("0", ""):
         return True
 
-    # Shovqinli fon servislari
+    # Noisy background services
     noisy_idents = {
         "snapd", "packagekitd", "fwupd", "rtkit-daemon", "wpa_supplicant",
         "avahi-daemon", "colord", "udisksd", "accounts-daemon", "bluetoothd",
@@ -944,7 +944,7 @@ def _is_system_journal_entry_ignored(obj: dict) -> bool:
 
 
 def _extract_log_summary(category: str, line: str) -> str:
-    """Log matnidan foydalanuvchi uchun sodda va tushunarli izoh ajratib olish."""
+    """Extract a simple and clear summary for the user from log text."""
     if category == "security":
         user_m = re.search(r"(?:for invalid user |for user |for )(\S+)", line)
         ip_m = re.search(r"from (\d+\.\d+\.\d+\.\d+|[0-9a-fA-F:]+)", line)
@@ -952,10 +952,10 @@ def _extract_log_summary(category: str, line: str) -> str:
         sudo_user_m = re.search(r"sudo:\s*([^:\s]+)", line)
         if cmd_m:
             admin_u = sudo_user_m.group(1) if sudo_user_m else "admin"
-            return f"Admin: {admin_u} | Buyruq: {cmd_m.group(1).strip()}"
+            return f"Admin: {admin_u} | Command: {cmd_m.group(1).strip()}"
         parts = []
         if user_m:
-            parts.append(f"Foydalanuvchi: {user_m.group(1)}")
+            parts.append(f"User: {user_m.group(1)}")
         if ip_m:
             parts.append(f"IP: {ip_m.group(1)}")
         if parts:
@@ -964,22 +964,22 @@ def _extract_log_summary(category: str, line: str) -> str:
     elif category == "service":
         unit_m = re.search(r"([A-Za-z0-9_@.-]+\.service)", line)
         if unit_m:
-            return f"Servis: {unit_m.group(1)}"
+            return f"Service: {unit_m.group(1)}"
 
     elif category == "system":
         if "oom" in line.lower() or "out of memory" in line.lower():
             proc_m = re.search(r"Killed process \d+ \(([^)]+)\)", line)
             if proc_m:
-                return f"Xotira yetishmagani uchun «{proc_m.group(1)}» jarayoni to'xtatildi"
-            return "Xotira yetishmagani uchun jarayon majburiy to'xtatildi"
+                return f"Process «{proc_m.group(1)}» killed due to low memory"
+            return "Process killed due to low memory"
         if "reboot" in line.lower() or "shutdown" in line.lower() or "power" in line.lower():
-            return "Asosiy tizim (PID 1) o'chmoqda yoki qayta yuklanmoqda"
+            return "System (PID 1) is shutting down or rebooting"
 
     return ""
 
 
 def _is_non_root_systemd_prefix(line_lower: str) -> bool:
-    """Agar satr systemd[PID] bilan boshlansa va PID != 1 bo'lsa True qaytaradi."""
+    """Returns True if the line starts with systemd[PID] and PID != 1."""
     m = re.search(r"\bsystemd\[(\d+)\]", line_lower)
     if m and m.group(1) != "1":
         return True
@@ -988,8 +988,8 @@ def _is_non_root_systemd_prefix(line_lower: str) -> bool:
 
 def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
     """
-    Har qanday log satrini tahlil qilib, uning qaysi server harakati yoki
-    hodisasi ekanligini (Security, Sudo, Service, Error, Warning, System, Action) aniqlaydi.
+    Analyze any log line to identify server actions or events
+    (Security, Sudo, Service, Error, Warning, System, Action).
     """
     line = raw_line.strip()
     if not line:
@@ -997,19 +997,19 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
 
     line_lower = line.lower()
 
-    # Spam va keraksiz shovqin loglarni chetlatish
+    # Filter out spam and unnecessary noise
     if is_ignorable_log_line(line_lower):
         return None
 
-    # Foydalanuvchi systemd (--user, PID != 1) loglarini umuman o'tkazib yuborish
+    # Skip user systemd (--user, PID != 1) logs
     if _is_non_root_systemd_prefix(line_lower):
         return None
 
     is_journalctl = source == "journalctl"
 
-    # 1. XAVFSIZLIK VA KIRISH AMALLARI (SECURITY)
+    # 1. SECURITY AND LOGIN ACTIONS
     if "security" in config.WATCH_LOG_CATEGORIES:
-        # Muvaffaqiyatsiz kirish urinishlari (Brute-force xavfi)
+        # Failed login attempts (Brute-force risk)
         if any(kw in line_lower for kw in [
             "failed password for",
             "authentication failure",
@@ -1020,14 +1020,14 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
             return {
                 "category": "security",
                 "emoji": "🚨",
-                "title": "XAVFSIZLIK: Noto'g'ri Parol / Kirish Urinishi",
+                "title": "SECURITY: Invalid Password / Login Attempt",
                 "summary": _extract_log_summary("security", line),
                 "severity": "HIGH",
                 "source": source,
                 "text": line,
             }
 
-        # Muvaffaqiyatli SSH / Tizim kirishlari
+        # Successful SSH / System logins
         if any(kw in line_lower for kw in [
             "accepted password for",
             "accepted publickey for",
@@ -1036,40 +1036,40 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
             return {
                 "category": "security",
                 "emoji": "🔐",
-                "title": "XAVFSIZLIK: Serverga SSH Orqali Kirildi",
+                "title": "SECURITY: SSH Login to Server",
                 "summary": _extract_log_summary("security", line),
                 "severity": "NOTICE",
                 "source": source,
                 "text": line,
             }
 
-        # SUDO orqali buyruq bajarilishi
+        # SUDO command execution
         if "command=" in line_lower and ("sudo" in line_lower or "sudo:" in line_lower):
             return {
                 "category": "security",
                 "emoji": "👤",
-                "title": "SUDO: Administrator Buyrug'i Bajarildi",
+                "title": "SUDO: Administrator Command Executed",
                 "summary": _extract_log_summary("security", line),
                 "severity": "NOTICE",
                 "source": source,
                 "text": line,
             }
 
-    # 2. TIZIM VA RESURS AVARIYALARI (SYSTEM)
+    # 2. SYSTEM AND RESOURCE CRASHES
     if "system" in config.WATCH_LOG_CATEGORIES:
-        # OOM Killer (xotira yetishmovchiligidan jarayon o'ldirilishi)
+        # OOM Killer
         if any(kw in line_lower for kw in ["out of memory: killed process", "oom-killer", "invoked oom-killer"]):
             return {
                 "category": "system",
                 "emoji": "💀",
-                "title": "TIZIM: Xotira To'ldi (OOM Killer)",
+                "title": "SYSTEM: Memory Depleted (OOM Killer)",
                 "summary": _extract_log_summary("system", line),
                 "severity": "CRITICAL",
                 "source": source,
                 "text": line,
             }
 
-        # Haqiqiy server o'chishi yoki qayta yuklanishi (faqat PID 1 / tizim darajasi)
+        # System shutdown or reboot (PID 1 / system level)
         has_system_shutdown_kw = any(kw in line_lower for kw in [
             "system is rebooting",
             "system is powering down",
@@ -1081,14 +1081,14 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
             "reached target shutdown.target",
         ])
         if has_system_shutdown_kw:
-            # journalctl da systemd[1] yoki systemd-logind bo'lmasa, user target chalkashuvini oldini olamiz
+            # In journalctl, avoid confusion with user targets if systemd[1] is missing
             if is_journalctl and "reached target shutdown.target" in line_lower and "systemd[1]" not in line_lower:
                 has_system_shutdown_kw = False
             if has_system_shutdown_kw:
                 return {
                     "category": "system",
                     "emoji": "⚠️",
-                    "title": "TIZIM: Server O'chirilmoqda yoki Qayta Yuklanmoqda",
+                    "title": "SYSTEM: Server Shutdown or Reboot",
                     "summary": _extract_log_summary("system", line),
                     "severity": "CRITICAL",
                     "source": source,
@@ -1100,21 +1100,20 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
             return {
                 "category": "system",
                 "emoji": "🔥",
-                "title": "TIZIM: Yadro Xatoligi (Kernel Panic)",
-                "summary": "Linux yadrosida jiddiy xatolik yuz berdi",
+                "title": "SYSTEM: Kernel Error (Kernel Panic)",
+                "summary": "Critical Linux kernel error occurred",
                 "severity": "CRITICAL",
                 "source": source,
                 "text": line,
             }
 
-    # 3. SERVISLAR AMALLARI VA O'ZGARISHLARI (SERVICE)
-    # Journalctl dan keladigan muhim servis yiqilishlari ham doim ushlansin
+    # 3. SERVICE OPERATIONS AND CHANGES
     if any(kw in line_lower for kw in ["failed with result", "unit entered failed state", "failed to start"]):
         if not any(skip in line_lower for skip in [".scope", "user@", "man-db", "fstrim", "logrotate"]):
             return {
                 "category": "service",
                 "emoji": "🔴",
-                "title": "SERVIS: Servis Ishlamay Qoldi (Failed)",
+                "title": "SERVICE: Service Failed",
                 "summary": _extract_log_summary("service", line),
                 "severity": "HIGH",
                 "source": source,
@@ -1126,7 +1125,7 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
             return {
                 "category": "service",
                 "emoji": "🟢",
-                "title": "SERVIS: Servis Ishga Tushdi (Started)",
+                "title": "SERVICE: Service Started",
                 "summary": _extract_log_summary("service", line),
                 "severity": "INFO",
                 "source": source,
@@ -1136,15 +1135,14 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
             return {
                 "category": "service",
                 "emoji": "⚪️",
-                "title": "SERVIS: Servis To'xtatildi (Stopped)",
+                "title": "SERVICE: Service Stopped",
                 "summary": _extract_log_summary("service", line),
                 "severity": "WARNING",
                 "source": source,
                 "text": line,
             }
 
-    # 4. XATOLIKLAR VA AVARIYALAR (ERROR)
-    # Journalctl dagi tasodifiy fon dasturlarining mayda 'error:' satrlarini emas, ilova loglari yoki jiddiy crashlarni olish
+    # 4. ERRORS AND CRASHES
     if "error" in config.WATCH_LOG_CATEGORIES:
         if is_journalctl:
             error_kws = [
@@ -1167,14 +1165,14 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
             return {
                 "category": "error",
                 "emoji": "🔴",
-                "title": "XATOLIK: Dastur yoki Tizim Xatosi",
+                "title": "ERROR: Application or System Error",
                 "summary": "",
                 "severity": "HIGH",
                 "source": source,
                 "text": line,
             }
 
-    # 5. OGOHLANTIRISHLAR (WARNING) - faqat ilova log fayllaridan
+    # 5. WARNINGS - from application log files only
     if "warning" in config.WATCH_LOG_CATEGORIES and not is_journalctl:
         if any(kw in line_lower for kw in [
             "[warn]",
@@ -1189,14 +1187,14 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
             return {
                 "category": "warning",
                 "emoji": "🟡",
-                "title": "OGOHLANTIRISH: Tizim Ogohlantirishi",
+                "title": "WARNING: System Warning",
                 "summary": "",
                 "severity": "WARNING",
                 "source": source,
                 "text": line,
             }
 
-    # 6. MUHIM OPERATSIYALAR VA AMALLAR (ACTION) - faqat ilova log fayllaridan
+    # 6. IMPORTANT OPERATIONS - from application log files only
     if "action" in config.WATCH_LOG_CATEGORIES and not is_journalctl:
         if any(kw in line_lower for kw in [
             "[deploy]",
@@ -1213,21 +1211,21 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
             return {
                 "category": "action",
                 "emoji": "📦",
-                "title": "HARAKAT: Muhim Operatsiya Bajarildi",
+                "title": "ACTION: Important Operation Executed",
                 "summary": "",
                 "severity": "INFO",
                 "source": source,
                 "text": line,
             }
 
-    # 7. FOYDALANUVCHI MAXSUS KALIT SO'ZLARI (CUSTOM KEYWORDS) - ilova loglarida
+    # 7. CUSTOM USER KEYWORDS - in application logs
     if config.CUSTOM_LOG_KEYWORDS and not is_journalctl:
         for kw in config.CUSTOM_LOG_KEYWORDS:
             if kw in line_lower:
                 return {
                     "category": "custom",
                     "emoji": "📌",
-                    "title": f"MAXSUS HARAKAT: «{kw}» bo'yicha hodisa",
+                    "title": f"CUSTOM ACTION: Event for «{kw}»",
                     "summary": "",
                     "severity": "NOTICE",
                     "source": source,
@@ -1238,10 +1236,10 @@ def classify_log_entry(raw_line: str, source: str = "") -> dict | None:
 
 
 # =====================================================================
-# JOURNALCTL BILAN ISHLASH (SYSTEM-WIDE EVENT STREAM)
+# WORKING WITH JOURNALCTL (SYSTEM-WIDE EVENT STREAM)
 # =====================================================================
 def get_journalctl_cursor() -> str | None:
-    """Systemd journalctl ning hozirgi oxirgi kursorini olish."""
+    """Get the current latest cursor of the systemd journalctl."""
     if not config.ENABLE_JOURNALCTL:
         return None
     try:
@@ -1260,7 +1258,7 @@ def get_journalctl_cursor() -> str | None:
 
 
 def _format_journalctl_json_line(obj: dict) -> str:
-    """Journalctl JSON obyektini tahlil qilish uchun standart matn ko'rinishiga keltirish."""
+    """Format a Journalctl JSON object into standard text for analysis."""
     msg = obj.get("MESSAGE", "")
     if isinstance(msg, list):
         msg = bytes(msg).decode("utf-8", errors="replace")
@@ -1273,7 +1271,7 @@ def _format_journalctl_json_line(obj: dict) -> str:
 
 def fetch_journalctl_events_after(cursor: str, max_entries: int = 40) -> tuple[list[dict], str | None]:
     """
-    Kursor orqali oxirgi marta o'qilgandan so'ng yuz bergan yangi muhim tizim hodisalarini o'qish.
+    Read new important system events that occurred since the last reading via cursor.
     """
     if not config.ENABLE_JOURNALCTL or not cursor:
         return [], cursor
@@ -1304,20 +1302,20 @@ def fetch_journalctl_events_after(cursor: str, max_entries: int = 40) -> tuple[l
 
         return new_entries, last_cursor
     except Exception as e:
-        logger.debug(f"Journalctl o'qishda xatolik: {e}")
+        logger.debug(f"Error reading Journalctl: {e}")
         return [], cursor
 
 
 # =====================================================================
-# LOGLARNI O'QISH VA STATISTIKA
+# LOG READING AND STATISTICS
 # =====================================================================
 def get_recent_categorized_logs(category: str = "all", limit: int = 15) -> str:
     """
-    Serverdagi so'nggi muhim va tushunarli harakatlarni o'qib, chiroyli ro'yxat ko'rinishida qaytarish.
+    Read the most recent important and understandable actions on the server and return as a clean list.
     """
     raw_lines = []
 
-    # 1. Log fayllardan o'qiymiz
+    # 1. Read from log files
     for f_path in config.WATCH_LOG_FILES:
         if os.path.exists(f_path):
             try:
@@ -1328,7 +1326,7 @@ def get_recent_categorized_logs(category: str = "all", limit: int = 15) -> str:
             except Exception:
                 pass
 
-    # 2. Journalctl dan (shovqinli user sessiyalarini filtrlab) oxirgi hodisalarni qo'shamiz
+    # 2. Add last events from Journalctl (filtering noisy user sessions)
     if config.ENABLE_JOURNALCTL:
         try:
             res = subprocess.run(
@@ -1352,7 +1350,7 @@ def get_recent_categorized_logs(category: str = "all", limit: int = 15) -> str:
             pass
 
     if not raw_lines:
-        return "ℹ️ Hozircha muhim server hodisalari topilmadi."
+        return "ℹ️ No important server events found yet."
 
     matched_logs = []
     for line, src in raw_lines:
@@ -1362,7 +1360,7 @@ def get_recent_categorized_logs(category: str = "all", limit: int = 15) -> str:
                 matched_logs.append(classified)
 
     if not matched_logs:
-        return "ℹ️ Hozircha bu kategoriya bo'yicha muhim hodisalar qayd etilmagan (shovqinlar filtrlangan)."
+        return "ℹ️ No important events recorded for this category yet (noise filtered)."
 
     formatted_items = []
     for item in matched_logs[-limit:]:
@@ -1381,7 +1379,7 @@ def get_recent_categorized_logs(category: str = "all", limit: int = 15) -> str:
 
 def append_test_activity_log(category: str = "security", custom_message: str = "") -> str:
     """
-    Turli server harakatlarini (SSH, Sudo, Servis, Xatolik, Deploy) sinash uchun test logi yozish.
+    Write a test log to test various server actions (SSH, Sudo, Service, Error, Warning, Deploy).
     """
     log_dir = os.path.join(os.path.dirname(__file__), "logs")
     os.makedirs(log_dir, exist_ok=True)

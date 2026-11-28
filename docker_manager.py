@@ -57,7 +57,7 @@ def get_containers_summary_sync() -> list[dict]:
         if res.returncode == 0 and res.stdout.strip():
             return _parse_docker_ps_lines(res.stdout)
     except Exception as e:
-        logger.debug(f"Docker konteynerlarini olishda xato: {e}")
+        logger.debug(f"Error getting Docker containers: {e}")
     return []
 
 
@@ -77,12 +77,12 @@ async def get_containers_summary() -> list[dict]:
             return []
         return _parse_docker_ps_lines(stdout.decode("utf-8", errors="replace"))
     except Exception as e:
-        logger.debug(f"Docker konteynerlarini olishda xato: {e}")
+        logger.debug(f"Error getting Docker containers: {e}")
         return []
 
 
 async def get_container_stats() -> list[dict]:
-    """Docker konteynerlarining CPU, RAM va tarmoq resurs sarfini olish."""
+    """Get Docker containers CPU, RAM and network resource usage."""
     if not is_docker_installed():
         return []
     try:
@@ -114,7 +114,7 @@ async def get_container_stats() -> list[dict]:
                 continue
         return stats
     except Exception as e:
-        logger.debug(f"Docker stats olishda xato: {e}")
+        logger.debug(f"Error getting Docker stats: {e}")
         return []
 
 
@@ -157,7 +157,7 @@ async def inspect_container(container_id: str) -> dict:
 
 
 async def get_container_logs(container_id: str, tail: int = 50) -> str:
-    """Konteynerning oxirgi loglarini olish."""
+    """Get the last logs of a container."""
     ok, clean_id = validate_identifier(container_id, "container_id")
     if not ok:
         return f"⚠️ {clean_id}"
@@ -174,24 +174,24 @@ async def get_container_logs(container_id: str, tail: int = 50) -> str:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=6.0)
         out = stdout.decode("utf-8", errors="replace").strip()
         err = stderr.decode("utf-8", errors="replace").strip()
-        res = redact_secrets(out or err or "(Loglar bo'sh)")
+        res = redact_secrets(out or err or "(Logs are empty)")
         if len(res) > 3500:
-            res = res[-3500:] + "\n... [qisqartirildi]"
+            res = res[-3500:] + "\n... [truncated]"
         return res
     except Exception as e:
-        return f"❌ Loglarni olishda xatolik: {e}"
+        return f"❌ Error getting logs: {e}"
 
 
 async def control_container(container_id: str, action: str) -> tuple[bool, str]:
-    """Docker konteynerini boshqarish (restart, stop, start)."""
+    """Control a Docker container (restart, stop, start)."""
     ok, clean_id = validate_identifier(container_id, "container_id")
     if not ok:
         return False, f"⚠️ {clean_id}"
     if not is_docker_installed():
-        return False, "⚠️ Docker o'rnatilmagan."
+        return False, "⚠️ Docker not installed."
 
     if action not in ("restart", "stop", "start"):
-        return False, f"⚠️ Noto'g'ri amal: {action}"
+        return False, f"⚠️ Invalid action: {action}"
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -201,9 +201,9 @@ async def control_container(container_id: str, action: str) -> tuple[bool, str]:
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=20.0)
         if proc.returncode == 0:
-            return True, f"✅ Konteyner <code>{html.escape(clean_id)}</code> muvaffaqiyatli <b>{action}</b> qilindi."
+            return True, f"✅ Container <code>{html.escape(clean_id)}</code> successfully <b>{action}</b>ed."
         else:
             err = redact_secrets(stderr.decode("utf-8", errors="replace").strip() or stdout.decode("utf-8", errors="replace").strip())
-            return False, f"❌ Xatolik ({action}):\n<code>{html.escape(err)}</code>"
+            return False, f"❌ Error ({action}):\n<code>{html.escape(err)}</code>"
     except Exception as e:
-        return False, f"❌ Xatolik: {html.escape(str(e))}"
+        return False, f"❌ Error: {html.escape(str(e))}"

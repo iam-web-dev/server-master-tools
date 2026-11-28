@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 async def agent_tool_list_projects() -> dict:
-    """Serverdagi barcha loyihalar va jarayonlar ro'yxatini olish."""
+    """Get list of all projects and processes on the server."""
     projects = project_manager.scan_all_projects()
     total = sum(len(v) for v in projects.values())
 
@@ -32,16 +32,16 @@ async def agent_tool_list_projects() -> dict:
     return {
         "total_projects": total,
         "projects": projects,
-        "details_text": "\n".join(details) if details else "Loyihalar topilmadi.",
+        "details_text": "\n".join(details) if details else "Projects not found.",
     }
 
 
 async def agent_tool_stop_project(proj_name_query: str) -> dict:
-    """Loyihani yoki konteynerni to'xtatish (stop)."""
+    """Stop a project or container."""
     projects = project_manager.scan_all_projects()
     matched = _find_best_project_match(proj_name_query, projects)
     if not matched:
-        return {"success": False, "message": f"❌ '{proj_name_query}': bunday loyiha topilmadi."}
+        return {"success": False, "message": f"❌ '{proj_name_query}': no such project found."}
 
     ptype, pid, pname = matched
     ok, msg = await project_manager.control_project(ptype, pid, "stop")
@@ -49,11 +49,11 @@ async def agent_tool_stop_project(proj_name_query: str) -> dict:
 
 
 async def agent_tool_start_project(proj_name_query: str) -> dict:
-    """Loyihani yoki konteynerni ishga tushirish (start)."""
+    """Start a project or container."""
     projects = project_manager.scan_all_projects()
     matched = _find_best_project_match(proj_name_query, projects)
     if not matched:
-        return {"success": False, "message": f"❌ '{proj_name_query}': bunday loyiha topilmadi."}
+        return {"success": False, "message": f"❌ '{proj_name_query}': no such project found."}
 
     ptype, pid, pname = matched
     ok, msg = await project_manager.control_project(ptype, pid, "start")
@@ -61,11 +61,11 @@ async def agent_tool_start_project(proj_name_query: str) -> dict:
 
 
 async def agent_tool_restart_project(proj_name_query: str) -> dict:
-    """Loyihani yoki konteynerni qayta ishga tushirish (restart)."""
+    """Restart a project or container."""
     projects = project_manager.scan_all_projects()
     matched = _find_best_project_match(proj_name_query, projects)
     if not matched:
-        return {"success": False, "message": f"❌ '{proj_name_query}': bunday loyiha topilmadi."}
+        return {"success": False, "message": f"❌ '{proj_name_query}': no such project found."}
 
     ptype, pid, pname = matched
     ok, msg = await project_manager.control_project(ptype, pid, "restart")
@@ -73,7 +73,7 @@ async def agent_tool_restart_project(proj_name_query: str) -> dict:
 
 
 async def agent_tool_get_stats() -> dict:
-    """Server resurslari (CPU, RAM, Disk, Uptime) holatini olish."""
+    """Get server resource status (CPU, RAM, Disk, Uptime)."""
     cpu = server_monitor.get_cpu_percent(sample_duration=0.1)
     ram = server_monitor.get_memory_usage()
     disk = server_monitor.get_disk_usage()
@@ -94,24 +94,24 @@ async def agent_tool_get_stats() -> dict:
 
 
 async def agent_tool_get_top_processes() -> dict:
-    """Eng ko'p resurs ishlatayotgan jarayonlarni olish."""
+    """Get processes using the most resources."""
     procs = project_manager.get_standalone_processes()
     return {"processes": procs[:10]}
 
 
 async def agent_tool_get_network_ports() -> dict:
-    """Serverdagi ochiq portlarni olish."""
+    """Get open ports on the server."""
     ports = network_manager.get_listening_ports_sync()
     details = network_manager.format_ports_table(ports)
     return {"ports": ports, "details": details}
 
 
 async def agent_tool_execute_shell(command: str, user_id: int = 0) -> dict:
-    """Root shell orqali istalgan buyruqni bajarish."""
+    """Execute any command via root shell."""
     res = await terminal_manager.run_shell_command(command, user_id=user_id)
     out_text = res.get("output", "")
     if len(out_text) > 3500:
-        out_text = out_text[:3500] + "\n... [natija qisqartirildi]"
+        out_text = out_text[:3500] + "\n... [result truncated]"
     return {
         "exit_code": res.get("exit_code", -1),
         "output": out_text,
@@ -120,21 +120,21 @@ async def agent_tool_execute_shell(command: str, user_id: int = 0) -> dict:
 
 
 async def agent_tool_clean_cache() -> dict:
-    """Tizim keshini va loglarni tozalash."""
+    """Clean system cache and logs."""
     cmd = "sync && echo 3 > /proc/sys/vm/drop_caches"
     res = await terminal_manager.run_shell_command(cmd)
     return {
         "success": res.get("exit_code") == 0,
-        "details": "🧹 Tizim RAM kesh muvaffaqiyatli tozalandi (drop_caches).",
+        "details": "🧹 System RAM cache successfully cleared (drop_caches).",
     }
 
 
 def _find_best_project_match(query: str, projects: dict) -> tuple[str, str, str] | None:
-    """Query bo'yicha eng mos loyihani topish (type, id, name)."""
+    """Find the best matching project by query (type, id, name)."""
     q_clean = query.lower().strip()
     q_clean = re.sub(r"[\s\-_]", "", q_clean)
 
-    # Barcha loyihalarni yig'amiz
+    # Collect all projects
     candidates = []
     for cat, items in projects.items():
         for item in items:
@@ -142,12 +142,12 @@ def _find_best_project_match(query: str, projects: dict) -> tuple[str, str, str]
             pname = str(item.get("name") or pid)
             candidates.append((cat, pid, pname))
 
-    # 1. Aniq mos kelish (exact match)
+    # 1. Exact match
     for cat, pid, pname in candidates:
         if q_clean == pid.lower() or q_clean == pname.lower() or q_clean == re.sub(r"[\s\-_]", "", pid.lower()) or q_clean == re.sub(r"[\s\-_]", "", pname.lower()):
             return (cat, pid, pname)
 
-    # 2. Qism mos kelish (substring match)
+    # 2. Substring match
     for cat, pid, pname in candidates:
         pid_clean = re.sub(r"[\s\-_]", "", pid.lower())
         pname_clean = re.sub(r"[\s\-_]", "", pname.lower())
@@ -159,73 +159,73 @@ def _find_best_project_match(query: str, projects: dict) -> tuple[str, str, str]
 
 class ServerMasterAgent:
     """
-    Serverning tabiiy tilda ishlaydigan yuragi — Server Master Agent.
-    Foydalanuvchi so'rovini qabul qiladi, parse qiladi va tegishli toolarni bajaradi.
+    The natural language heart of the server — Server Master Agent.
+    Accepts user queries, parses them, and executes the appropriate tools.
     """
 
     @staticmethod
     async def process_user_query(query: str, user_id: int = 0) -> str:
         q = query.lower().strip()
 
-        # 1. STOP COMMANDS (STOP / O'CHIR / TO'XTAT)
-        if any(kw in q for kw in ["stop", "o'chir", "to'xtat", "toxtat", "ochir"]):
+        # 1. STOP COMMANDS (STOP / HALT / SHUTDOWN)
+        if any(kw in q for kw in ["stop", "halt", "shutdown", "kill", "off"]):
             clean_target = q
-            for noise in ["stop qil", "stop", "o'chir", "to'xtat", "toxtat", "ochir", "ni", "qil", "container"]:
+            for noise in ["stop", "halt", "shutdown", "kill", "off", "the", "container"]:
                 clean_target = re.sub(rf"\b{re.escape(noise)}\b", "", clean_target, flags=re.IGNORECASE)
 
             clean_target = clean_target.strip(" :,-_\"'")
             if not clean_target:
-                return "⚠️ Qaysi loyihani to'xtatmoqchisiz? Masalan: <code>tg-manager ni stop qil</code>"
+                return "⚠️ Which project do you want to stop? Example: <code>tg-manager stop</code>"
 
             res = await agent_tool_stop_project(clean_target)
-            return res.get("message", "Amal bajarildi.")
+            return res.get("message", "Action completed.")
 
-        # 2. START COMMANDS (START / ISHGA TUSHIR / YOQ)
-        elif any(kw in q for kw in ["start", "ishga tushir", "yoq", "yurgaz"]):
+        # 2. START COMMANDS (START / LAUNCH / RUN)
+        elif any(kw in q for kw in ["start", "launch", "run", "boot", "begin"]):
             clean_target = q
-            for noise in ["start qil", "start", "yoq", "ishga tushir", "yurgaz", "ni", "qil", "container"]:
+            for noise in ["start", "launch", "run", "boot", "begin", "the", "container"]:
                 clean_target = re.sub(rf"\b{re.escape(noise)}\b", "", clean_target, flags=re.IGNORECASE)
 
             clean_target = clean_target.strip(" :,-_\"'")
             if not clean_target:
-                return "⚠️ Qaysi loyihani ishga tushirmoqchisiz? Masalan: <code>tg-manager ni start qil</code>"
+                return "⚠️ Which project do you want to start? Example: <code>tg-manager start</code>"
 
             res = await agent_tool_start_project(clean_target)
-            return res.get("message", "Amal bajarildi.")
+            return res.get("message", "Action completed.")
 
-        # 3. RESTART COMMANDS (RESTART / QAYTA YOQ)
-        elif any(kw in q for kw in ["restart", "perezagruzka", "qayta yoq", "perezagruzit"]):
+        # 3. RESTART COMMANDS (RESTART / REBOOT / RELOAD)
+        elif any(kw in q for kw in ["restart", "reboot", "reload"]):
             clean_target = q
-            for noise in ["restart qil", "restart", "qayta yoq", "perezagruzka", "perezagruzit", "ni", "qil"]:
+            for noise in ["restart", "reboot", "reload", "the", "container"]:
                 clean_target = re.sub(rf"\b{re.escape(noise)}\b", "", clean_target, flags=re.IGNORECASE)
 
             clean_target = clean_target.strip(" :,-_\"'")
             if not clean_target:
-                return "⚠️ Qaysi loyihani restart qilmoqchisiz?"
+                return "⚠️ Which project do you want to restart?"
 
             res = await agent_tool_restart_project(clean_target)
-            return res.get("message", "Amal bajarildi.")
+            return res.get("message", "Action completed.")
 
-        # 4. LIST PROJECTS / RUNNING APPS (LOYIHALAR / NIMA ISHLAYAPTI)
-        elif any(kw in q for kw in ["loyihalar", "projects", "nima ishlayapti", "qanday projectlar", "run bolyapti", "running", "apps"]):
+        # 4. LIST PROJECTS / RUNNING APPS
+        elif any(kw in q for kw in ["projects", "list", "what is running", "running", "apps", "services"]):
             res = await agent_tool_list_projects()
             text = (
                 f"🤖 <b>SERVER MASTER AGENT</b>\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"📊 <b>Jami aniqlangan loyihalar:</b> {res['total_projects']} ta\n\n"
+                f"📊 <b>Total projects found:</b> {res['total_projects']}\n\n"
                 f"{res['details_text']}\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"<i>Loyiha to'xtatish yoki yuritish uchun masalan: «tg-manager ni stop qil» deb yozishingiz mumkin.</i>"
+                f"<i>To stop or start a project, for example: <code>tg-manager stop</code></i>"
             )
             return text
 
         # 5. SERVER STATS (RAM / CPU / DISK / STATS)
-        elif any(kw in q for kw in ["stats", "statistika", "ram", "cpu", "disk", "server holati", "holat"]):
+        elif any(kw in q for kw in ["stats", "status", "ram", "cpu", "disk", "server status", "health"]):
             res = await agent_tool_get_stats()
             text = (
-                f"📊 <b>SERVER HOLATI VA KO'RSATKICHLARI:</b>\n"
+                f"📊 <b>SERVER STATUS AND METRICS:</b>\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"🖥 <b>Xost:</b> <code>{res['hostname']}</code> ({res['os']})\n"
+                f"🖥 <b>Host:</b> <code>{res['hostname']}</code> ({res['os']})\n"
                 f"⏱ <b>Uptime:</b> <code>{res['uptime']}</code>\n"
                 f"🔥 <b>CPU:</b> <code>{res['cpu_percent']}%</code> (Load: {res['load_avg'][0]}, {res['load_avg'][1]}, {res['load_avg'][2]})\n"
                 f"🧠 <b>RAM:</b> <code>{res['ram']['percent']}%</code> ({res['ram']['used_mb']} MB / {res['ram']['total_mb']} MB)\n"
@@ -234,25 +234,25 @@ class ServerMasterAgent:
             return text
 
         # 6. TOP PROCESSES
-        elif any(kw in q for kw in ["top", "jarayonlar", "processes", "process"]):
+        elif any(kw in q for kw in ["top", "processes", "process"]):
             res = await agent_tool_get_top_processes()
             procs = res.get("processes", [])
-            lines = ["⚡️ <b>ENG KO'P RESURS ISHLATAYOTGAN JARAYONLAR:</b>", "<code>PID    CPU%   MEM%   COMMAND</code>"]
+            lines = ["⚡️ <b>TOP RESOURCE-CONSUMING PROCESSES:</b>", "<code>PID    CPU%   MEM%   COMMAND</code>"]
             for p in procs:
                 lines.append(f"<code>{p['pid']:<6} {p['cpu']:<6} {p['mem']:<6} {p['comm'][:15]}</code>")
             return "\n".join(lines)
 
         # 7. PORTS / NETWORK
-        elif any(kw in q for kw in ["ports", "portlar", "ochiq portlar", "network", "tarmoq"]):
+        elif any(kw in q for kw in ["ports", "open ports", "network", "connections"]):
             res = await agent_tool_get_network_ports()
-            return res.get("details", "Portlar ma'lumoti topilmadi.")
+            return res.get("details", "Port information not found.")
 
         # 8. CLEAN CACHE
-        elif any(kw in q for kw in ["clean", "kesh", "tozala", "cache"]):
+        elif any(kw in q for kw in ["clean", "cache", "clear"]):
             res = await agent_tool_clean_cache()
-            return res.get("details", "Kesh tozalandi.")
+            return res.get("details", "Cache cleared.")
 
         # 9. DIRECT SHELL EXECUTION FALLBACK
         else:
             res = await agent_tool_execute_shell(query, user_id=user_id)
-            return res.get("output_text", "Natija olindi.")
+            return res.get("output_text", "Result obtained.")

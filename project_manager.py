@@ -21,8 +21,8 @@ def _is_tool_available(name: str) -> bool:
 
 def get_directory_projects() -> list[dict]:
     """
-    Projects papkasidagi (masalan /home/server/Projects/) mustaqil loyihalar (frontend, backend, botlar).
-    Har bir loyihada manage.sh, systemd, docker yoki alohida jarayon bor-yo'qligi tekshiriladi.
+    Independent projects (frontend, backend, bots) in the projects directory (e.g., /home/server/Projects/).
+    Checks for each project whether it has manage.sh, systemd, docker, or an individual process.
     """
     projects_dir = getattr(config, "PROJECTS_DIR", "/home/server/Projects")
     if not os.path.exists(projects_dir):
@@ -42,11 +42,11 @@ def get_directory_projects() -> list[dict]:
             has_systemd = os.path.isfile(f"/etc/systemd/system/{service_file}") or os.path.isfile(os.path.join(proj_path, service_file))
             has_package_json = os.path.isfile(os.path.join(proj_path, "package.json"))
 
-            # Loyihaning joriy holatini aniqlash
+            # Determine current project status
             status = "inactive"
             active_pids = []
 
-            # 1. Systemctl orqali holatni tekshirish
+            # 1. Check status via systemctl
             if has_systemd or has_manage:
                 try:
                     res = subprocess.run(
@@ -63,13 +63,13 @@ def get_directory_projects() -> list[dict]:
                 except Exception:
                     pass
 
-            # 2. Agar systemd inactive bo'lsa, processlar orasidan qidiramiz
+            # 2. If systemd is inactive, search within processes
             if status != "active":
                 if os.path.abspath(__file__).startswith(os.path.abspath(proj_path) + os.sep):
                     status = f"active (self, PID: {os.getpid()})"
                 else:
                     try:
-                        # Ushbu loyiha papkasidan ishlayotgan jarayonlarni qidirish
+                        # Search for processes running in this project directory
                         pgrep = subprocess.run(
                             ["pgrep", "-f", proj_path],
                             capture_output=True,
@@ -84,7 +84,7 @@ def get_directory_projects() -> list[dict]:
                     except Exception:
                         pass
 
-            # Turi va tafsiloti
+            # Type and details
             if has_manage:
                 proj_type = "manage"
                 details = f"Script: manage.sh | Path: {proj_path}"
@@ -96,7 +96,7 @@ def get_directory_projects() -> list[dict]:
                 details = f"Node/Frontend App | Path: {proj_path}"
             else:
                 proj_type = "app"
-                details = f"Loyiha papkasi: {proj_path}"
+                details = f"Project directory: {proj_path}"
 
             local_apps.append({
                 "id": item,
@@ -109,13 +109,13 @@ def get_directory_projects() -> list[dict]:
                 "details": details,
             })
     except Exception as e:
-        logger.warning(f"Projects papkasini skanerlashda xatolik: {e}")
+        logger.warning(f"Error scanning projects directory: {e}")
 
     return local_apps
 
 
 def get_systemd_custom_services() -> list[dict]:
-    """/etc/systemd/system/ papkasidagi maxsus loyiha servislari."""
+    """/etc/systemd/system/ directory with custom project services."""
     services = []
     service_dir = "/etc/systemd/system"
     if not os.path.exists(service_dir):
@@ -150,13 +150,13 @@ def get_systemd_custom_services() -> list[dict]:
                     "details": f"Systemd Service ({fname})",
                 })
     except Exception as e:
-        logger.warning(f"Systemd servislarini o'qishda xatolik: {e}")
+        logger.warning(f"Error reading systemd services: {e}")
 
     return services
 
 
 def get_pm2_projects() -> list[dict]:
-    """PM2 orqali boshqarilayotgan Node/Python loyihalar."""
+    """Node/Python projects managed by PM2."""
     if not _is_tool_available("pm2"):
         return []
 
@@ -180,12 +180,12 @@ def get_pm2_projects() -> list[dict]:
                 })
             return apps
     except Exception as e:
-        logger.debug(f"PM2 ma'lumotlarini olishda xato: {e}")
+        logger.debug(f"Error getting PM2 info: {e}")
     return []
 
 
 def get_docker_containers() -> list[dict]:
-    """Docker konteynerlari ro'yxati (docker_manager orqali)."""
+    """Docker containers list (via docker_manager)."""
     containers = []
     for c in docker_manager.get_containers_summary_sync():
         name = c["name"] or c["id"]
@@ -201,8 +201,8 @@ def get_docker_containers() -> list[dict]:
 
 def get_standalone_processes() -> list[dict]:
     """
-    Fonda erkin yurgan backend/frontend/bot jarayonlari
-    (python, node, uvicorn, gunicorn, va h.k.)
+    Background running backend/frontend/bot processes
+    (python, node, uvicorn, gunicorn, etc.)
     """
     processes = []
     own_pid = os.getpid()
@@ -231,13 +231,13 @@ def get_standalone_processes() -> list[dict]:
                     args_lower = args.lower()
                     comm_lower = comm.lower()
 
-                    # Qiziqarli app kalit so'zlari
+                    # Interesting app keywords
                     is_app = any(kw in args_lower or kw in comm_lower for kw in [
                         "python", "node", "uvicorn", "gunicorn", "celery",
                         "fastapi", "django", "flask", "bot", "npm", "yarn", "vite", "next"
                     ])
 
-                    # Botning o'zini filtrlaymiz
+                    # Filter out the bot itself
                     if "server-master-bot" in args_lower or ("main.py" in args_lower and "server-logs-bot" in args_lower):
                         continue
 
@@ -254,13 +254,13 @@ def get_standalone_processes() -> list[dict]:
                             "details": f"CPU: {cpu}% | RAM: {mem}% | CMD: {args[:55]}",
                         })
     except Exception as e:
-        logger.warning(f"Alohida jarayonlarni o'qishda xato: {e}")
+        logger.warning(f"Error reading standalone processes: {e}")
 
     return processes[:12]
 
 
 def scan_all_projects() -> dict[str, list[dict]]:
-    """Serverdagi barcha loyihalar va jarayonlarni toifalarga bo'lib aniqlash."""
+    """Classify and identify all projects and processes on the server."""
     return {
         "apps": get_directory_projects(),
         "systemd": get_systemd_custom_services(),
@@ -272,12 +272,12 @@ def scan_all_projects() -> dict[str, list[dict]]:
 
 async def control_project(proj_type: str, proj_id: str, action: str) -> tuple[bool, str]:
     """
-    Loyihani boshqarish (start, stop, restart, status).
-    manage.sh, systemd, pm2, docker yoki processlar bilan ishlaydi.
+    Project management (start, stop, restart, status).
+    Works with manage.sh, systemd, pm2, docker, or processes.
     """
     allowed_actions = ("start", "stop", "restart", "status")
     if action not in allowed_actions:
-        return False, f"⚠️ Noto'g'ri amal: «{html.escape(action)}». Ruxsat etilgan: {', '.join(allowed_actions)}"
+        return False, f"⚠️ Invalid action: \"{html.escape(action)}\". Allowed: {', '.join(allowed_actions)}"
 
     ok_id, clean_id = validate_identifier(proj_id, "proj_id")
     if not ok_id:
@@ -287,14 +287,14 @@ async def control_project(proj_type: str, proj_id: str, action: str) -> tuple[bo
     projects_dir = getattr(config, "PROJECTS_DIR", "/home/server/Projects")
     proj_path = os.path.join(projects_dir, proj_id)
     if not is_path_within(proj_path, projects_dir):
-        return False, "⛔️ Noto'g'ri loyiha yo'li (path traversal taqiqlangan)."
+        return False, "⛔️ Invalid project path (path traversal is prohibited)."
     manage_sh = os.path.join(proj_path, "manage.sh")
 
-    # 1. Agar loyihada manage.sh bo'lsa
+    # 1. If the project has manage.sh
     if proj_type in ("manage", "apps", "app") and os.path.isfile(manage_sh):
         cmd = ["bash", manage_sh, action]
         cwd = proj_path
-    # 2. Agar systemd bo'lsa
+    # 2. If systemd
     elif proj_type == "systemd" or os.path.isfile(f"/etc/systemd/system/{proj_id}.service") or os.path.isfile(f"/etc/systemd/system/{proj_id}"):
         svc_name = proj_id if proj_id.endswith(".service") else f"{proj_id}.service"
         systemctl_bin = shutil.which("systemctl") or "/bin/systemctl"
@@ -316,13 +316,13 @@ async def control_project(proj_type: str, proj_id: str, action: str) -> tuple[bo
                 return await kill_process_by_pid(pid)
             elif action == "status":
                 res = subprocess.run(["ps", "-p", str(pid), "-o", "pid,user,%cpu,%mem,stat,time,args"], capture_output=True, text=True)
-                return True, f"📊 <b>PID {pid} holati:</b>\n<pre>{html.escape(res.stdout)}</pre>"
+                return True, f"📊 <b>PID {pid} status:</b>\n<pre>{html.escape(res.stdout)}</pre>"
             else:
-                return False, f"ℹ️ Oddiy jarayon (PID {pid}) uchun faqat «Stop» va «Status» qo'llab-quvvatlanadi."
+                return False, f"ℹ️ Only \"Stop\" and \"Status\" are supported for simple process (PID {pid})."
         except ValueError:
-            return False, "❌ Noto'g'ri PID raqami."
+            return False, "❌ Invalid PID number."
     else:
-        # Oxirgi urinish: systemctl
+        # Last attempt: systemctl
         cmd = ["sudo", "systemctl", action, proj_id]
         cwd = None
 
@@ -340,31 +340,31 @@ async def control_project(proj_type: str, proj_id: str, action: str) -> tuple[bo
                 proc.kill()
             except Exception:
                 pass
-            return False, f"⚠️ <code>{' '.join(cmd)}</code> buyrug'i belgilangan vaqt (20s) ichida yakunlanmadi (timeout)."
+            return False, f"⚠️ <code>{' '.join(cmd)}</code> command did not complete within the specified time (20s)."
 
         out = stdout.decode("utf-8", errors="replace").strip()
         err = stderr.decode("utf-8", errors="replace").strip()
 
-        combined_output = out or err or f"Amal yakunlandi (Exit code: {proc.returncode})"
+        combined_output = out or err or f"Action completed (Exit code: {proc.returncode})"
         if len(combined_output) > 1500:
-            combined_output = combined_output[:1500] + "... [qisqartirildi]"
+            combined_output = combined_output[:1500] + "... [truncated]"
 
         if proc.returncode == 0:
-            return True, f"✅ <b>{proj_id}</b> muvaffaqiyatli <code>{action}</code> qilindi!\n\n📋 <b>Natija:</b>\n<pre>{html.escape(combined_output)}</pre>"
+            return True, f"✅ <b>{proj_id}</b> was successfully <code>{action}</code>ed!\n\n📋 <b>Result:</b>\n<pre>{html.escape(combined_output)}</pre>"
         else:
-            return False, f"⚠️ <b>{proj_id}</b> uchun <code>{action}</code> bajarildi, lekin chiqish kodi {proc.returncode}:\n<pre>{html.escape(combined_output)}</pre>"
+            return False, f"⚠️ <b>{proj_id}</b> was <code>{action}</code>ed but exit code {proc.returncode}:\n<pre>{html.escape(combined_output)}</pre>"
     except Exception as e:
-        return False, f"❌ Xatolik yuz berdi: {str(e)}"
+        return False, f"❌ An error occurred: {str(e)}"
 
 
 async def get_project_logs(proj_type: str, proj_id: str, lines: int = 35) -> str:
-    """Loyihaning so'nggi loglarini olish."""
+    """Get the latest logs of a project."""
     projects_dir = getattr(config, "PROJECTS_DIR", "/home/server/Projects")
     proj_path = os.path.join(projects_dir, proj_id)
 
-    # 1. Agar Projects ichidagi loyiha bo'lsa
+    # 1. If project is inside Projects directory
     if proj_type in ("manage", "apps", "app") or os.path.isdir(proj_path):
-        # A) Systemd orqali tekshirish
+        # A) Check via Systemd
         svc_name = proj_id.replace(".service", "")
         if os.path.isfile(f"/etc/systemd/system/{svc_name}.service"):
             cmd = ["journalctl", "-u", f"{svc_name}.service", "-n", str(lines), "--no-pager"]
@@ -375,14 +375,14 @@ async def get_project_logs(proj_type: str, proj_id: str, lines: int = 35) -> str
             except Exception:
                 pass
 
-        # B) Papkadagi *.log fayllarni qidirish
+        # B) Search for *.log files in the directory
         log_files = glob.glob(os.path.join(proj_path, "*.log"))
         if log_files:
             latest_log = max(log_files, key=os.path.getmtime)
             try:
                 res = subprocess.run(["tail", f"-n{lines}", latest_log], capture_output=True, text=True, timeout=3)
                 if res.returncode == 0 and res.stdout.strip():
-                    return f"Manba: {os.path.basename(latest_log)}\n" + res.stdout.strip()
+                    return f"Source: {os.path.basename(latest_log)}\n" + res.stdout.strip()
             except Exception:
                 pass
 
@@ -405,10 +405,10 @@ async def get_project_logs(proj_type: str, proj_id: str, lines: int = 35) -> str
                 logs = glob.glob(os.path.join(real_cwd, "*.log"))
                 if logs:
                     res = subprocess.run(["tail", f"-n{lines}", logs[0]], capture_output=True, text=True, timeout=3)
-                    return f"Manba: {logs[0]}\n" + res.stdout.strip()
-            return f"ℹ️ PID {pid} jarayoni uchun log fayli topilmadi."
+                    return f"Source: {logs[0]}\n" + res.stdout.strip()
+            return f"ℹ️ Log file not found for PID {pid} process."
         except Exception as e:
-            return f"❌ Loglarni topishda xatolik: {e}"
+            return f"❌ Error finding logs: {e}"
     else:
         cmd = ["journalctl", "-u", proj_id, "-n", str(lines), "--no-pager"]
 
@@ -422,27 +422,27 @@ async def get_project_logs(proj_type: str, proj_id: str, lines: int = 35) -> str
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=6.0)
         except asyncio.TimeoutError:
             proc.kill()
-            return "⏳ Loglarni olish vaqti tugadi (Timeout)."
+            return "⏳ Retrieving logs timed out (Timeout)."
 
         out = stdout.decode("utf-8", errors="replace").strip()
         err = stderr.decode("utf-8", errors="replace").strip()
-        result = out or err or "(Loglar bo'sh)"
+        result = out or err or "(Logs are empty)"
         if len(result) > 3500:
-            result = result[-3500:] + "\n... [qisqartirildi]"
+            result = result[-3500:] + "\n... [truncated]"
         return result
     except Exception as e:
-        return f"❌ Loglarni olishda xatolik: {e}"
+        return f"❌ Error retrieving logs: {e}"
 
 
 async def kill_process_by_pid(pid: int, sig: int = signal.SIGTERM) -> tuple[bool, str]:
-    """Xavfli yoki katta resurs sarflayotgan jarayonni to'xtatish (Kill)."""
+    """Terminate a dangerous or resource-intensive process (Kill)."""
     own_pid = os.getpid()
 
     if pid <= 1:
-        return False, "⛔️ Tizim asosiy jarayonini (PID 1) to'xtatishga ruxsat berilmaydi (taqiqlangan)!"
+        return False, "⛔️ It is forbidden to stop the system's init process (PID 1)!"
 
     if pid == own_pid:
-        return False, "⛔️ Botning o'z jarayonini to'xtatishga ruxsat berilmaydi!"
+        return False, "⛔️ It is forbidden to stop the bot's own process!"
 
     try:
         os.kill(pid, sig)
@@ -453,10 +453,10 @@ async def kill_process_by_pid(pid: int, sig: int = signal.SIGTERM) -> tuple[bool
                 os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
-        return True, f"✅ Jarayon (PID: <code>{pid}</code>) to'xtatildi."
+        return True, f"✅ Process (PID: <code>{pid}</code>) was terminated."
     except ProcessLookupError:
-        return True, f"ℹ️ Jarayon (PID: <code>{pid}</code>) allaqachon mavjud emas."
+        return True, f"ℹ️ Process (PID: <code>{pid}</code>) no longer exists."
     except PermissionError:
-        return False, f"⛔️ Jarayonni (PID: <code>{pid}</code>) to'xtatish uchun yetarli huquq yo'q."
+        return False, f"⛔️ Insufficient permissions to terminate process (PID: <code>{pid}</code>)."
     except Exception as e:
-        return False, f"❌ Xatolik: {str(e)}"
+        return False, f"❌ Error: {str(e)}"

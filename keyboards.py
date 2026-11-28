@@ -1,51 +1,51 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
-# Asosiy admin boshqaruv paneli (Reply Keyboard)
+# Main admin control panel (Reply Keyboard)
 admin_main_keyboard = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text="📊 Server Statlari"), KeyboardButton(text="⚡️ Top Jarayonlar")],
-        [KeyboardButton(text="🚀 Loyihalar & Saytlar"), KeyboardButton(text="💻 Terminal & Shell")],
-        [KeyboardButton(text="⚙️ Servislar & Docker"), KeyboardButton(text="🌐 Tarmoq & Portlar")],
-        [KeyboardButton(text="📜 Loglar & Tozalash"), KeyboardButton(text="🔔 Tizim Holati")],
-        [KeyboardButton(text="🤖 AI Assistant"), KeyboardButton(text="🛡 Xavfsizlik & Incidentlar")],
-        [KeyboardButton(text="🚪 Chiqish")],
+        [KeyboardButton(text="📊 Server Stats"), KeyboardButton(text="⚡️ Top Processes")],
+        [KeyboardButton(text="🚀 Projects & Sites"), KeyboardButton(text="💻 Terminal & Shell")],
+        [KeyboardButton(text="⚙️ Services & Docker"), KeyboardButton(text="🌐 Network & Ports")],
+        [KeyboardButton(text="📜 Logs & Cleaning"), KeyboardButton(text="🔔 System Health")],
+        [KeyboardButton(text="🤖 AI Assistant"), KeyboardButton(text="🛡 Security & Incidents")],
+        [KeyboardButton(text="🚪 Exit")],
     ],
     resize_keyboard=True,
     is_persistent=True,
 )
 
-# Kirish va bekor qilish klaviaturalari
+# Login and cancel keyboards
 login_keyboard = ReplyKeyboardMarkup(
-    keyboard=[[KeyboardButton(text="🔑 Tizimga kirish")]],
+    keyboard=[[KeyboardButton(text="🔑 System Login")]],
     resize_keyboard=True,
 )
 
 cancel_keyboard = ReplyKeyboardMarkup(
-    keyboard=[[KeyboardButton(text="❌ Bekor qilish")]],
+    keyboard=[[KeyboardButton(text="❌ Cancel")]],
     resize_keyboard=True,
 )
 
 remove_keyboard = ReplyKeyboardRemove()
 
 
-# Inline klaviaturalar (dinamik yangilanish uchun)
+# Inline keyboards (for dynamic updates)
 def get_stats_inline_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔄 Yangilash", callback_data="refresh_stats"),
-                InlineKeyboardButton(text="🌡 Specs & Harorat", callback_data="show_specs"),
+                InlineKeyboardButton(text="🔄 Refresh", callback_data="refresh_stats"),
+                InlineKeyboardButton(text="🌡 Specs & Temp", callback_data="show_specs"),
             ],
             [
-                InlineKeyboardButton(text="⚡️ Top Jarayonlar", callback_data="show_top"),
-                InlineKeyboardButton(text="🚀 Loyihalar", callback_data="menu_projects"),
+                InlineKeyboardButton(text="⚡️ Top Processes", callback_data="show_top"),
+                InlineKeyboardButton(text="🚀 Projects", callback_data="menu_projects"),
             ],
             [
                 InlineKeyboardButton(text="💻 Terminal", callback_data="menu_terminal"),
-                InlineKeyboardButton(text="🌐 Portlar", callback_data="menu_network"),
+                InlineKeyboardButton(text="🌐 Ports", callback_data="menu_network"),
             ],
             [
-                InlineKeyboardButton(text="📜 Muhim Loglar", callback_data="log_filter_all"),
+                InlineKeyboardButton(text="📜 Important Logs", callback_data="log_filter_all"),
             ],
         ]
     )
@@ -55,8 +55,8 @@ def get_specs_inline_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔄 Yangilash", callback_data="show_specs"),
-                InlineKeyboardButton(text="📊 Server Statlari", callback_data="show_stats"),
+                InlineKeyboardButton(text="🔄 Refresh", callback_data="show_specs"),
+                InlineKeyboardButton(text="📊 Server Stats", callback_data="show_stats"),
             ]
         ]
     )
@@ -66,11 +66,11 @@ def get_services_inline_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔄 Qayta tekshirish", callback_data="refresh_services"),
-                InlineKeyboardButton(text="🐳 Docker Konteynerlar", callback_data="menu_docker"),
+                InlineKeyboardButton(text="🔄 Re-check", callback_data="refresh_services"),
+                InlineKeyboardButton(text="🐳 Docker Containers", callback_data="menu_docker"),
             ],
             [
-                InlineKeyboardButton(text="📊 Server Statlari", callback_data="show_stats"),
+                InlineKeyboardButton(text="📊 Server Stats", callback_data="show_stats"),
             ],
         ]
     )
@@ -80,71 +80,71 @@ def get_top_inline_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔄 Yangilash", callback_data="refresh_top"),
-                InlineKeyboardButton(text="📊 Server Statlari", callback_data="show_stats"),
+                InlineKeyboardButton(text="🔄 Refresh", callback_data="refresh_top"),
+                InlineKeyboardButton(text="📊 Server Stats", callback_data="show_stats"),
             ]
         ]
     )
 
 
 def get_logs_inline_keyboard(active_cat: str = "all") -> InlineKeyboardMarkup:
-    """Kategoriyalar bo'yicha filtrlash imkoniyatiga ega loglar klaviaturasi."""
+    """Logs keyboard with filtering options by category."""
     mark = lambda cat, label: f"✅ {label}" if active_cat == cat else label
 
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text=mark("all", "🔘 Barchasi"), callback_data="log_filter_all"),
-                InlineKeyboardButton(text=mark("security", "🔐 Xavfsizlik"), callback_data="log_filter_security"),
+                InlineKeyboardButton(text=mark("all", "🔘 All"), callback_data="log_filter_all"),
+                InlineKeyboardButton(text=mark("security", "🔐 Security"), callback_data="log_filter_security"),
             ],
             [
-                InlineKeyboardButton(text=mark("system", "⚠️ Tizim"), callback_data="log_filter_system"),
-                InlineKeyboardButton(text=mark("error", "🔴 Xatolar"), callback_data="log_filter_error"),
+                InlineKeyboardButton(text=mark("system", "⚠️ System"), callback_data="log_filter_system"),
+                InlineKeyboardButton(text=mark("error", "🔴 Errors"), callback_data="log_filter_error"),
             ],
             [
-                InlineKeyboardButton(text=mark("service", "⚙️ Servislar"), callback_data="log_filter_service"),
-                InlineKeyboardButton(text=mark("action", "📦 Amallar"), callback_data="log_filter_action"),
+                InlineKeyboardButton(text=mark("service", "⚙️ Services"), callback_data="log_filter_service"),
+                InlineKeyboardButton(text=mark("action", "📦 Actions"), callback_data="log_filter_action"),
             ],
             [
-                InlineKeyboardButton(text="🔄 Yangilash", callback_data=f"log_filter_{active_cat}"),
-                InlineKeyboardButton(text="🧹 Tizimni Tozalash", callback_data="menu_clean_cache"),
+                InlineKeyboardButton(text="🔄 Refresh", callback_data=f"log_filter_{active_cat}"),
+                InlineKeyboardButton(text="🧹 System Cleanup", callback_data="menu_clean_cache"),
             ],
             [
-                InlineKeyboardButton(text="🧪 Test Harakat", callback_data="menu_test_actions"),
-                InlineKeyboardButton(text="📊 Server Statlari", callback_data="show_stats"),
+                InlineKeyboardButton(text="🧪 Test Action", callback_data="menu_test_actions"),
+                InlineKeyboardButton(text="📊 Server Stats", callback_data="show_stats"),
             ],
         ]
     )
 
 
 def get_test_actions_keyboard() -> InlineKeyboardMarkup:
-    """Turli xil server harakatlarini sinash uchun tugmalar."""
+    """Buttons for testing various server actions."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🚨 Test: Muvaffaqiyatsiz Login", callback_data="test_act_security"),
-                InlineKeyboardButton(text="🔐 Test: SSH Kirish", callback_data="test_act_ssh_ok"),
+                InlineKeyboardButton(text="🚨 Test: Failed Login", callback_data="test_act_security"),
+                InlineKeyboardButton(text="🔐 Test: SSH Access", callback_data="test_act_ssh_ok"),
             ],
             [
-                InlineKeyboardButton(text="👤 Test: Sudo Buyrug'i", callback_data="test_act_sudo"),
-                InlineKeyboardButton(text="🟢 Test: Servis Ishga Tushdi", callback_data="test_act_service"),
+                InlineKeyboardButton(text="👤 Test: Sudo Command", callback_data="test_act_sudo"),
+                InlineKeyboardButton(text="🟢 Test: Service Started", callback_data="test_act_service"),
             ],
             [
-                InlineKeyboardButton(text="🔴 Test: Dastur Xatoligi", callback_data="test_act_error"),
-                InlineKeyboardButton(text="📦 Test: Deploy / Amal", callback_data="test_act_action"),
+                InlineKeyboardButton(text="🔴 Test: App Error", callback_data="test_act_error"),
+                InlineKeyboardButton(text="📦 Test: Deploy / Action", callback_data="test_act_action"),
             ],
             [
-                InlineKeyboardButton(text="⬅️ Loglarga qaytish", callback_data="log_filter_all"),
+                InlineKeyboardButton(text="⬅️ Back to Logs", callback_data="log_filter_all"),
             ],
         ]
     )
 
 
 def get_projects_inline_keyboard(projects: dict) -> InlineKeyboardMarkup:
-    """Serverdagi barcha loyihalar (Projects papkasi, Systemd, PM2, Docker, Jarayonlar) bo'yicha interaktiv tugmalar."""
+    """Interactive buttons for all projects on the server (Projects folder, Systemd, PM2, Docker, Processes)."""
     buttons = []
 
-    # 1. Projects papkasidagi asosiy loyihalar (tg-manager, frontend, backend, va h.k.)
+    # 1. Main projects in the Projects folder (tg-manager, frontend, backend, etc.)
     for item in projects.get("apps", []):
         st = item.get("status", "").lower()
         status_icon = "🟢" if "active" in st or "running" in st else ("🔴" if "failed" in st else "⚪️")
@@ -156,7 +156,7 @@ def get_projects_inline_keyboard(projects: dict) -> InlineKeyboardMarkup:
             )
         ])
 
-    # 2. PM2 ilovalar
+    # 2. PM2 applications
     for item in projects.get("pm2", [])[:4]:
         status_icon = "🟢" if item.get("status") == "online" else "🔴"
         buttons.append([
@@ -166,7 +166,7 @@ def get_projects_inline_keyboard(projects: dict) -> InlineKeyboardMarkup:
             )
         ])
 
-    # 3. Docker konteynerlar
+    # 3. Docker containers
     for item in projects.get("docker", [])[:4]:
         status_icon = "🟢" if "running" in item.get("status", "").lower() or "up" in item.get("status", "").lower() else "⚪️"
         buttons.append([
@@ -176,9 +176,9 @@ def get_projects_inline_keyboard(projects: dict) -> InlineKeyboardMarkup:
             )
         ])
 
-    # 4. Maxsus systemd servislari
+    # 4. Custom systemd services
     for item in projects.get("systemd", [])[:4]:
-        # Agar bu servis allaqachon apps ro'yxatida bo'lsa, takrorlamaymiz
+        # If this service is already in the apps list, do not duplicate
         if any(app['name'] == item['name'] for app in projects.get("apps", [])):
             continue
         status_icon = "🟢" if item.get("status") == "active" else "🔴"
@@ -189,7 +189,7 @@ def get_projects_inline_keyboard(projects: dict) -> InlineKeyboardMarkup:
             )
         ])
 
-    # 5. Erkin yurgan alohida jarayonlar (backend, frontend, worker)
+    # 5. Standalone processes (backend, frontend, worker)
     for item in projects.get("processes", [])[:4]:
         buttons.append([
             InlineKeyboardButton(
@@ -198,17 +198,17 @@ def get_projects_inline_keyboard(projects: dict) -> InlineKeyboardMarkup:
             )
         ])
 
-    # Boshqaruv tugmalari
+    # Control buttons
     buttons.append([
-        InlineKeyboardButton(text="🔄 Qayta skanerlash", callback_data="menu_projects"),
-        InlineKeyboardButton(text="📊 Server Statlari", callback_data="show_stats"),
+        InlineKeyboardButton(text="🔄 Re-scan", callback_data="menu_projects"),
+        InlineKeyboardButton(text="📊 Server Stats", callback_data="show_stats"),
     ])
 
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
 def get_project_action_keyboard(proj_type: str, proj_id: str) -> InlineKeyboardMarkup:
-    """Tanlangan loyiha uchun Start/Stop/Restart/Status/Logs amallari."""
+    """Start/Stop/Restart/Status/Logs actions for selected project."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -217,30 +217,30 @@ def get_project_action_keyboard(proj_type: str, proj_id: str) -> InlineKeyboardM
                 InlineKeyboardButton(text="▶️ Start", callback_data=f"p_act:start:{proj_type}:{proj_id}"),
             ],
             [
-                InlineKeyboardButton(text="📊 Holat (Status)", callback_data=f"p_act:status:{proj_type}:{proj_id}"),
-                InlineKeyboardButton(text="📜 Oxirgi Loglar", callback_data=f"p_logs:{proj_type}:{proj_id}"),
+                InlineKeyboardButton(text="📊 Status", callback_data=f"p_act:status:{proj_type}:{proj_id}"),
+                InlineKeyboardButton(text="📜 Recent Logs", callback_data=f"p_logs:{proj_type}:{proj_id}"),
             ],
             [
-                InlineKeyboardButton(text="⬅️ Loyihalar ro'yxati", callback_data="menu_projects"),
+                InlineKeyboardButton(text="⬅️ Project List", callback_data="menu_projects"),
             ],
         ]
     )
 
 
 def get_process_action_keyboard(pid: str) -> InlineKeyboardMarkup:
-    """Erkin jarayon uchun Kill tugmasi."""
+    """Kill button for standalone process."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="💀 Jarayonni o'ldirish (Kill)", callback_data=f"kill_pid:{pid}"),
-                InlineKeyboardButton(text="⬅️ Orqaga", callback_data="menu_projects"),
+                InlineKeyboardButton(text="💀 Kill Process", callback_data=f"kill_pid:{pid}"),
+                InlineKeyboardButton(text="⬅️ Back", callback_data="menu_projects"),
             ]
         ]
     )
 
 
 def get_terminal_inline_keyboard() -> InlineKeyboardMarkup:
-    """Terminal uchun tezkor qulay buyruqlar tugmalari."""
+    """Quick convenient command buttons for Terminal."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -258,8 +258,8 @@ def get_terminal_inline_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="📁 pwd & ls", callback_data="t_run:pwd && ls -la"),
             ],
             [
-                InlineKeyboardButton(text="🔄 Papkani tiklash (~)", callback_data="t_reset_cwd"),
-                InlineKeyboardButton(text="❌ Chiqish", callback_data="show_stats"),
+                InlineKeyboardButton(text="🔄 Reset Folder (~)", callback_data="t_reset_cwd"),
+                InlineKeyboardButton(text="❌ Exit", callback_data="show_stats"),
             ],
         ]
     )
@@ -269,8 +269,8 @@ def get_network_inline_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔄 Yangilash", callback_data="menu_network"),
-                InlineKeyboardButton(text="📊 Server Statlari", callback_data="show_stats"),
+                InlineKeyboardButton(text="🔄 Refresh", callback_data="menu_network"),
+                InlineKeyboardButton(text="📊 Server Stats", callback_data="show_stats"),
             ]
         ]
     )
@@ -280,8 +280,8 @@ def get_clean_confirm_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🧹 Tozalashni tasdiqlash", callback_data="confirm_clean_cache"),
-                InlineKeyboardButton(text="❌ Bekor qilish", callback_data="log_filter_all"),
+                InlineKeyboardButton(text="🧹 Confirm Cleanup", callback_data="confirm_clean_cache"),
+                InlineKeyboardButton(text="❌ Cancel", callback_data="log_filter_all"),
             ]
         ]
     )
@@ -291,8 +291,8 @@ def get_approval_inline_keyboard(approval_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="✅ Tasdiqlash (Approve)", callback_data=f"app_yes:{approval_id}"),
-                InlineKeyboardButton(text="❌ Rad etish (Reject)", callback_data=f"app_no:{approval_id}"),
+                InlineKeyboardButton(text="✅ Approve", callback_data=f"app_yes:{approval_id}"),
+                InlineKeyboardButton(text="❌ Reject", callback_data=f"app_no:{approval_id}"),
             ]
         ]
     )
@@ -302,12 +302,12 @@ def get_security_inline_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔄 Qayta tekshirish", callback_data="refresh_security"),
-                InlineKeyboardButton(text="🚨 Incidentlar", callback_data="show_incidents"),
+                InlineKeyboardButton(text="🔄 Re-check", callback_data="refresh_security"),
+                InlineKeyboardButton(text="🚨 Incidents", callback_data="show_incidents"),
             ],
             [
-                InlineKeyboardButton(text="⏳ Kutilayotgan ruxsatlar", callback_data="show_approvals"),
-                InlineKeyboardButton(text="📋 Kunlik hisobot", callback_data="show_daily_report"),
+                InlineKeyboardButton(text="⏳ Pending Approvals", callback_data="show_approvals"),
+                InlineKeyboardButton(text="📋 Daily Report", callback_data="show_daily_report"),
             ],
         ]
     )
