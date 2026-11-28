@@ -15,6 +15,7 @@ import boot_notifier
 import config
 import keyboards
 import server_monitor
+from core import attack_detector, health_checker
 
 logger = logging.getLogger(__name__)
 
@@ -399,6 +400,69 @@ async def maybe_send_daily_report(bot: Bot):
             logger.warning(f"Daily report error: {e}")
 
 
+async def check_security_attacks(bot: Bot):
+    """Scan for active attacks and alert if detected."""
+    try:
+        detector = attack_detector.AttackDetector()
+        conn_stats = detector.get_connection_stats()
+
+        if conn_stats.get("suspicious_ips") or conn_stats.get("port_scanners"):
+            now_str = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%H:%M:%S")
+            alert_parts = []
+            if conn_stats.get("suspicious_ips"):
+                ips_text = "\n".join([f"• <code>{ip}</code>: {count} ulanish" for ip, count in conn_stats["suspicious_ips"].items()])
+                alert_parts.append(f"⚠️ <b>DDoS shubhasi:</b>\n{ips_text}")
+
+            if conn_stats.get("port_scanners"):
+                scanners_text = "\n".join([f"• <code>{ip}</code>: {count} xil port" for ip, count in conn_stats["port_scanners"].items()])
+                alert_parts.append(f"🔍 <b>Port Scan shubhasi:</b>\n{scanners_text}")
+
+            alert_text = (
+                f"🛡 <b>DIQQAT: ŞUBHALI TARMOQ FAOLIYATI!</b>\n\n" +
+                "\n\n".join(alert_parts) +
+                f"\n\n🕒 <b>Vaqt:</b> <code>{now_str}</code>\n\n"
+                f"<i>Batafsil ma'lumot uchun «🛡 Xavfsizlik» menyusini tekshiring.</i>"
+            )
+            await broadcast_alert(bot, alert_text)
+
+        brute_force = await detector.detect_brute_force()
+        for incident in brute_force:
+            alert_text = (
+                f"🔐 <b>XAVFSIZLIK: BRUTE-FORCE ANIQLANDI!</b>\n\n"
+                f"📌 <b>Servis:</b> <code>{incident['service'].upper()}</code>\n"
+                f"🌐 <b>IP:</b> <code>{incident['ip']}</code>\n"
+                f"📉 <b>Urinishlar:</b> <code>{incident['count']}</code> marta (so'nggi 10 daqiqada)\n"
+                f"🔴 <b>Jiddiylik:</b> <code>{incident['severity']}</code>"
+            )
+            await broadcast_alert(bot, alert_text)
+
+    except Exception as e:
+        logger.debug(f"Attack detection error: {e}")
+
+
+async def check_system_deep_health(bot: Bot):
+    """Perform deeper system health checks (zombies, large logs, etc.)."""
+    try:
+        checker = health_checker.HealthChecker()
+
+        # 1. Zombie processes
+        zombies = checker.check_zombie_processes()
+        if zombies:
+            z_text = "\n".join([f"• {z['comm']} (PID: {z['pid']})" for z in zombies[:5]])
+            await broadcast_alert(bot, f"🧟 <b>TIZIM: ZOMBIE JARAYONLAR ANIQLANDI!</b>\n\n{z_text}")
+
+        # 2. Large logs
+        large_logs = checker.check_large_logs(threshold_mb=2000) # 2GB
+        if large_logs:
+            l_text = "\n".join([f"• <code>{os.path.basename(l['path'])}</code>: {l['size_mb']} MB" for l in large_logs[:3]])
+            await broadcast_alert(bot, f"📂 <b>TIZIM: YUQORI HAJMLI LOG FAYLLAR!</b>\n\n{l_text}")
+
+        # 3. Security updates (run less frequently, maybe once a day in daily report,
+        # but let's do a simple check here if it's fast)
+    except Exception as e:
+        logger.debug(f"Deep health check error: {e}")
+
+
 async def start_server_monitoring(bot: Bot):
     """
     Doimiy orqa fonda ishlovchi asosiy server monitoring jarayoni.
@@ -439,6 +503,11 @@ async def start_server_monitoring(bot: Bot):
 
             # 5. Kunlik hisobot
             await maybe_send_daily_report(bot)
+
+            # 6. Defense checks (every 60 seconds, not every interval)
+            if int(time.time()) % 60 == 0:
+                await check_security_attacks(bot)
+                await check_system_deep_health(bot)
 
         except asyncio.CancelledError:
             logger.info("Server monitoring fon jarayoni to'xtatildi.")

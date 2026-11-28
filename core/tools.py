@@ -19,7 +19,7 @@ import file_manager
 import network_manager
 import project_manager
 import server_monitor
-from core import security_audit
+from core import attack_detector, health_checker, security_audit
 from core.database import Database, get_database
 from core.permissions import PermissionEngine, PermissionLevel
 from core.security import redact_secrets, run_safe_command, validate_identifier, validate_package_name
@@ -170,6 +170,20 @@ class ToolRegistry:
                 parameters={"type": "object", "properties": {}, "required": []},
                 permission_level=PermissionLevel.AUTOMATIC,
                 handler=self._tool_list_incidents,
+            ),
+            RegisteredTool(
+                name="check_attacks",
+                description="Scan for active DDoS, brute-force attempts, and suspicious network activity.",
+                parameters={"type": "object", "properties": {}, "required": []},
+                permission_level=PermissionLevel.AUTOMATIC,
+                handler=self._tool_check_attacks,
+            ),
+            RegisteredTool(
+                name="comprehensive_health_check",
+                description="Deep system scan for zombie processes, large logs, broken symlinks, entropy, and pending security updates.",
+                parameters={"type": "object", "properties": {}, "required": []},
+                permission_level=PermissionLevel.AUTOMATIC,
+                handler=self._tool_health_check,
             ),
             # Level 2 — Approval required
             RegisteredTool(
@@ -538,6 +552,23 @@ class ToolRegistry:
         with self.db.connection() as conn:
             rows = conn.execute("SELECT * FROM incidents ORDER BY created_at DESC LIMIT 30").fetchall()
             return {"ok": True, "incidents": [dict(r) for r in rows]}
+
+    async def _tool_check_attacks(self, _: dict[str, Any]) -> dict[str, Any]:
+        detector = attack_detector.AttackDetector()
+        conn_stats = detector.get_connection_stats()
+        brute_force = await detector.detect_brute_force()
+        return {"ok": True, "connection_stats": conn_stats, "brute_force_incidents": brute_force}
+
+    async def _tool_health_check(self, _: dict[str, Any]) -> dict[str, Any]:
+        checker = health_checker.HealthChecker()
+        res = {
+            "zombies": checker.check_zombie_processes(),
+            "large_logs": checker.check_large_logs(),
+            "broken_symlinks": checker.check_broken_symlinks(),
+            "entropy": checker.check_system_entropy(),
+            "updates": checker.check_security_updates(),
+        }
+        return {"ok": True, **res}
 
     async def _systemctl_control(self, service_name: str, action: str) -> dict[str, Any]:
         ok, clean = validate_identifier(service_name, "service_name")
