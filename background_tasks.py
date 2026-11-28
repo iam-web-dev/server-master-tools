@@ -422,7 +422,13 @@ async def start_server_monitoring(bot: Bot):
             # 1. Servislar holatini tekshirish (o'chgan/yoqilganini aniqlash)
             await check_services_and_alert(bot, is_initial=False)
 
-            # 2. Resurslar (CPU, RAM, Disk) yuklamasini tekshirish
+            # 2. Serverdagi barcha loyihalar (Docker, PM2, Systemd) holatini kuzatish va Down bo'lsa Auto-Heal qilish
+            try:
+                await auto_healer.check_all_projects_and_auto_heal(bot)
+            except Exception as e:
+                logger.warning(f"Auto-Healer monitoring xatosi: {e}")
+
+            # 3. Resurslar (CPU, RAM, Disk) yuklamasini tekshirish
             await check_resources_and_alert(bot)
 
             # 3. Serverdagi barcha muhim harakatlar va loglarni tekshirish
