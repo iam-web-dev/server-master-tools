@@ -1,77 +1,77 @@
-# 👑 Server SysAdmin & DevOps Master Tool Telegram Boti (aiogram 3)
+# 👑 Server SysAdmin & DevOps Master Tool Telegram Bot (aiogram 3)
 
-Ushbu bot **Linux (Debian 13 Minimal / Ubuntu / CentOS)** serverlarini to'liq boshqarish, monitoring qilish hamda serverda administrator (Root) sifatida istalgan amallarni bajarish imkonini beruvchi professional **All-in-One Master Tool** tizimidir.
+This bot is a professional **All-in-One Master Tool** for full management and monitoring of **Linux (Debian 13 Minimal / Ubuntu / CentOS)** servers, allowing you to perform any action as a root administrator.
 
 ---
 
-## 🌟 Asosiy Master Tool Imkoniyatlari
+## 🌟 Main Master Tool Capabilities
 
-### 1. 💻 Root Terminal & Shell Boshqaruvi
-- **Istalgan buyruqni bajarish:** `/sh <komanda>` (masalan: `/sh docker ps`, `/sh apt update`, `/sh git status`).
-- **Interaktiv Terminal Rejimi:** «💻 Terminal & Shell» bo'limida to'g'ridan-to'g'ri terminal sessiyasiga kirib, buyruqlarni xabarlar orqali uzluksiz yuborish.
-- **Aqlli CWD (Ishchi papka):** `cd /var/www` qilsangiz, bot ishchi papkani eslab qoladi va keyingi barcha buyruqlar o'sha papkada bajariladi (`/sh pwd && ls`).
-- **Natijalarni avtomatik formatlash:** Natija 3800 belgidan oshib ketsa, bot Telegram xabari chegarasidan oshib xatolik bermaydi, balki natijani to'liq `.txt` hujjat qilib yuboradi.
-- **Tezkor buyruqlar:** Tugmalar orqali `df -h`, `free -m`, `uptime`, `whoami`, `docker ps`, `pm2 status`, `ss -tulpn` larni bitta bosishda chiqarish.
+### 1. 💻 Root Terminal & Shell Management
+- **Execute any command:** `/sh <command>` (e.g., `/sh docker ps`, `/sh apt update`, `/sh git status`).
+- **Interactive Terminal Mode:** Directly enter the terminal session in the "💻 Terminal & Shell" section and send commands continuously via messages.
+- **Smart CWD (Current Working Directory):** If you run `cd /var/www`, the bot remembers the working directory, and all subsequent commands are executed in that folder (`/sh pwd && ls`).
+- **Automatic Result Formatting:** If the output exceeds 3800 characters, the bot will not error out; instead, it sends the result as a full `.txt` document.
+- **Quick Commands:** Execute `df -h`, `free -m`, `uptime`, `whoami`, `docker ps`, `pm2 status`, `ss -tulpn` with one click using buttons.
 
-### 2. 🚀 Loyihalar va Dasturlar Hubi (Project Manager)
-Serverda ishlayotgan barcha mustaqil dasturlar avtomatik tarzda aniqlanadi:
-- **PM2 Ilovalari:** Node.js, Frontend va Python jarayonlari (CPU, RAM, Status).
-- **Docker Konteynerlari:** Barcha faol va to'xtatilgan konteynerlar (Image, State).
-- **Systemd Loyihalari:** `/etc/systemd/system/` dagi maxsus ilova servislari.
-- **Faol App Jarayonlari:** Python, Uvicorn, Gunicorn, Celery, Node va Telegram botlar.
-- **Boshqaruv tugmalari:**
-  - `[ 🔄 Restart ]` — Loyihani qayta ishga tushirish;
-  - `[ ⏹ Stop ]` — Loyihani to'xtatish;
-  - `[ ▶️ Start ]` — Loyihani ishga tushirish;
-  - `[ 📜 Oxirgi Loglar ]` — Loyihaning so'nggi 30-40 qator loglarini ko'rish;
-  - `[ 💀 Kill PID ]` — Katta resurs yeyotgan yoki qotib qolgan jarayonni majburiy to'xtatish.
+### 2. 🚀 Project Hub (Project Manager)
+Automatically identifies all independent programs running on the server:
+- **PM2 Apps:** Node.js, Frontend, and Python processes (CPU, RAM, Status).
+- **Docker Containers:** All active and stopped containers (Image, State).
+- **Systemd Projects:** Custom application services in `/etc/systemd/system/`.
+- **Active App Processes:** Python, Uvicorn, Gunicorn, Celery, Node, and Telegram bots.
+- **Control Buttons:**
+  - `[ 🔄 Restart ]` — Restart the project;
+  - `[ ⏹ Stop ]` — Stop the project;
+  - `[ ▶️ Start ]` — Start the project;
+  - `[ 📜 Recent Logs ]` — View the last 30-40 log lines of the project;
+  - `[ 💀 Kill PID ]` — Force-stop high-resource or hung processes.
 
 ### 3. 🟢 Debian 13 Minimal Autostart & Boot Alert
-- **Server yonganda darhol xabar:** Server o'chib-yongan yoki qayta yuklangan zahoti (`/proc/sys/kernel/random/boot_id` orqali aniqlanadi), bot adminlarga zudlik bilan alert yuboradi:
-  - 🖥 Xost nomi va OS versiyasi (Debian 13 Trixie);
-  - 🌐 Serverning Public va Local IP manzillari;
-  - ⏱ Uptime va yadro versiyasi;
-  - 📊 Boshlang'ich RAM va Disk holati.
-- **1-bosqichli Systemd o'rnatish:** `./install_service.sh` skripti orqali Debian 13 minimal serverida bitta buyruq bilan `systemd` servisi o'rnatiladi va avtomatik ishga tushadi (`Restart=always`).
+- **Boot Notification:** As soon as the server reboots or powers up (identified via `/proc/sys/kernel/random/boot_id`), the bot immediately alerts admins:
+  - 🖥 Hostname and OS version (Debian 13 Trixie);
+  - 🌐 Public and Local IP addresses;
+  - ⏱ Uptime and kernel version;
+  - 📊 Initial RAM and Disk status.
+- **Level 1 Systemd Installation:** The `./install_service.sh` script installs a `systemd` service on Debian 13 minimal in one command, ensuring automatic startup (`Restart=always`).
 
-### 4. 🌐 Tarmoq va Ochiq Portlar (Network & Ports)
-- `/ports` yoki «🌐 Tarmoq & Portlar» bo'limi orqali serverda eshitilayotgan barcha portlarni (`ss -tulpn` / `netstat`) qulay jadval ko'rinishida ko'rish:
-  - Port raqami (masalan: 80, 443, 8000, 3000, 5432, 22);
-  - Protokol (TCP / UDP);
-  - Qaysi jarayon (PID va Nomi) ushbu portni band qilganligi.
+### 4. 🌐 Network & Open Ports
+- View all ports listening on the server (`ss -tulpn` / `netstat`) in a convenient table via `/ports` or the "🌐 Network & Ports" section:
+  - Port number (e.g., 80, 443, 8000, 3000, 5432, 22);
+  - Protocol (TCP / UDP);
+  - The process (PID and Name) binding the port.
 
-### 5. 📁 Fayl Yuklash va Tizim Keshini Tozalash
-- **Faylni Telegramga yuklab olish:** `/getfile <path>` (masalan: `/getfile /var/log/nginx/error.log` yoki `/getfile /etc/hosts`).
-- **Fayl loglarini ko'rish:** `/tail <path> [lines]` (masalan: `/tail /var/log/syslog 50`).
-- **Kesh va Diskni Tozalash:** «📜 Loglar & Tozalash» bo'limida:
-  - `journalctl --vacuum-time=2d` (eski tizim loglarini tozalash);
-  - `apt-get clean` (paketlar keshini tozalash);
-  - `docker system prune -f` (ishlatilmayotgan Docker resurslarini tozalash);
-  - Bo'shagan disk maydoni hisoboti.
+### 5. 📁 File Downloads & Cache Cleaning
+- **Download Files:** `/getfile <path>` (e.g., `/getfile /var/log/nginx/error.log` or `/getfile /etc/hosts`).
+- **View Log Files:** `/tail <path> [lines]` (e.g., `/tail /var/log/syslog 50`).
+- **Cache & Disk Cleaning:** In the "📜 Logs & Cleaning" section:
+  - `journalctl --vacuum-time=2d` (clean old system logs);
+  - `apt-get clean` (clean package cache);
+  - `docker system prune -f` (clean unused Docker resources);
+  - Report on freed disk space.
 
-### 6. 📊 Real-time Monitoring va Alertlar
-- CPU (bandlik va Load Average: 1m, 5m, 15m).
-- RAM (Ishlatilgan / Jami MB, bandlik foizi).
-- Disk (Bo'sh joy va bandlik GB / %).
-- Uptime va Tarmoq trafigi (RX / TX).
-- Avtomatik xavfsizlik va tizim alertlari:
-  - SSH orqali kirishlar va muvaffaqiyatsiz urinishlar (Brute-force);
-  - `sudo` administrator buyruqlari;
-  - Resurslar to'lishi (CPU/RAM/Disk threshold) va OOM-Killer.
+### 6. 📊 Real-time Monitoring & Alerts
+- CPU (usage and Load Average: 1m, 5m, 15m).
+- RAM (Used / Total MB, percentage).
+- Disk (Free space and usage GB / %).
+- Uptime and Network traffic (RX / TX).
+- Automatic security and system alerts:
+  - SSH logins and failed attempts (Brute-force);
+  - `sudo` administrator commands;
+  - Resource exhaustion (CPU/RAM/Disk threshold) and OOM-Killer.
 
 ---
 
-## 🛠 O'rnatish va Ishga Tushirish
+## 🛠 Installation & Startup
 
-### 1. Paketlarni o'rnatish
+### 1. Install Packages
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. `.env` faylini sozlash
-`.env` faylida Telegram bot tokeni va admin login/parolini belgilang:
+### 2. Configure `.env`
+Set your Telegram bot token and admin credentials in the `.env` file:
 ```env
 BOT_TOKEN=1234567890:ABCdefGHIjklMNOpqrSTUvwxYZ
 ADMIN_USERNAME=admin
@@ -79,63 +79,63 @@ ADMIN_PASSWORD=admin123
 TIMEZONE=Asia/Tashkent
 ```
 
-### 3. Debian 13 Minimal da Autostart O'rnatish (Tavsiya etiladi)
-Server yoqilishi bilan botning o'zi avtomatik ishlab ketishi va har safar xabar berishi uchun:
+### 3. Autostart on Debian 13 Minimal (Recommended)
+To ensure the bot starts automatically upon server boot and sends notifications:
 ```bash
 sudo chmod +x install_service.sh
 sudo ./install_service.sh
 ```
-Holatni tekshirish:
+Check status:
 ```bash
 systemctl status server-master-bot
 ```
 
-### 4. Qo'lda (Manual) ishga tushirish
+### 4. Manual Startup
 ```bash
 python3 main.py
 ```
 
 ---
 
-## 🧪 Testlarni Ishga Tushirish (Unit & E2E)
-Barcha 29 ta testni (terminal, loyihalar, boot alert, tarmoq, fayllar, klaviaturalar) tekshirish:
+## 🧪 Running Tests (Unit & E2E)
+Check all 29 tests (terminal, projects, boot alert, network, files, keyboards):
 ```bash
 .venv/bin/python -m unittest discover tests
 ```
 
 ---
 
-## 📁 Yangilangan Loyiha Strukturasi
+## 📁 Updated Project Structure
 
 ```
 Bots/
-├── main.py                   # Asosiy bot handlerlari va FSM marshrutlash
-├── terminal_manager.py       # Root terminal komandalari, CWD tracking, chiqishni formatlash
-├── project_manager.py        # Backend, frontend, botlar (PM2, Docker, Systemd) boshqaruvi
-├── boot_notifier.py          # Server qayta yoqilishini (boot_id) aniqlash va darhol alert yuborish
-├── docker_manager.py         # Docker konteynerlari boshqaruvi
-├── network_manager.py        # Ochiq portlar (ss -tulpn) jadvali
-├── file_manager.py           # Fayllarni yuklab olish (/getfile) va tizim keshini tozalash
-├── server_monitor.py         # CPU, RAM, Disk, Uptime va Log hodisalari tahlili
-├── background_tasks.py       # Doimiy monitoring va hodisalar workeri
-├── auth_manager.py           # Admin autentifikatsiyasi va sessiyalar
-├── keyboards.py              # Reply va barcha interaktiv Inline klaviaturalar
-├── install_service.sh        # Debian 13 minimal autostart o'rnatuvchi
-├── server-master-bot.service # Systemd unit konfiguratsiyasi
-├── tests/                    # Unit va integratsiya testlari
-└── docs/                     # Arxitektura, Debian 13, Cloudflare va Tailscale qo'llanmalari
+├── main.py                   # Main bot handlers and FSM routing
+├── terminal_manager.py       # Root terminal commands, CWD tracking, output formatting
+├── project_manager.py        # Backend, frontend, bots (PM2, Docker, Systemd) management
+├── boot_notifier.py          # Detect server reboot (boot_id) and send instant alert
+├── docker_manager.py         # Docker container management
+├── network_manager.py        # Open ports (ss -tulpn) table
+├── file_manager.py           # File download (/getfile) and system cache cleaning
+├── server_monitor.py         # CPU, RAM, Disk, Uptime and log event analysis
+├── background_tasks.py       # Continuous monitoring and event worker
+├── auth_manager.py           # Admin authentication and sessions
+├── keyboards.py              # Reply and all interactive Inline keyboards
+├── install_service.sh        # Debian 13 minimal autostart installer
+├── server-master-bot.service # Systemd unit configuration
+├── tests/                    # Unit and integration tests
+└── docs/                     # Documentation: Architecture, Debian 13, Cloudflare, Tailscale
 ```
 
 ---
 
 ## 🤖 AI Platform, Web Dashboard & Cloudflare Gateway (v2.0)
 
-Loyiha to'liq AI boshqaruv platformasiga kengaytirilgan:
-- **AI Engine & Safe Tools (`core/ai_engine.py`, `core/tools.py`)**: `/ai <so'rov>` yoki «🤖 AI Assistant» orqali tabiiy tilda boshqarish (`OpenAI-compatible` / `Cloudflare Workers AI` / lokal fallback).
-- **Permission Engine (`core/permissions.py`)**: Level 1 (avtomatik o'qish), Level 2 (TTL + parametrga bog'langan egasi tasdig'i), Level 3 (taqiqlangan xavfli amallar).
-- **Cloudflare Workers API (`workers/`)**: D1 + Durable Objects + HMAC-SHA256 + replay himoyasi.
+The project has been expanded into a full AI management platform:
+- **AI Engine & Safe Tools (`core/ai_engine.py`, `core/tools.py`)**: Natural language management via `/ai <query>` or "🤖 AI Assistant" (OpenAI-compatible / Cloudflare Workers AI / local fallback).
+- **Permission Engine (`core/permissions.py`)**: Level 1 (auto-read), Level 2 (TTL + parameter-bound owner approval), Level 3 (restricted dangerous actions).
+- **Cloudflare Workers API (`workers/`)**: D1 + Durable Objects + HMAC-SHA256 + replay protection.
 - **Web Dashboard (`dashboard/`)**: React + TypeScript + Vite + Tailwind CSS + TanStack Query + Recharts.
-- **Qo'llanmalar**:
+- **Documentation**:
   - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
   - [docs/DEPLOYMENT_DEBIAN13.md](docs/DEPLOYMENT_DEBIAN13.md)
   - [docs/CLOUDFLARE_AND_TAILSCALE.md](docs/CLOUDFLARE_AND_TAILSCALE.md)
