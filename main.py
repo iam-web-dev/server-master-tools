@@ -25,6 +25,13 @@ import network_manager
 import project_manager
 import server_monitor
 import terminal_manager
+from core import security_audit
+from core.agent_api import CloudflareAgentClient, LocalAgentServer
+from core.ai_engine import AIEngine
+from core.database import get_database
+from core.incident_manager import IncidentManager
+from core.permissions import PermissionEngine
+from core.security import redact_secrets
 
 # Loglarni sozlash
 logging.basicConfig(
@@ -45,6 +52,86 @@ class TerminalStates(StatesGroup):
     in_terminal = State()
 
 
+class AIStates(StatesGroup):
+    in_ai_chat = State()
+
+
+_ai_engine: AIEngine | None = None
+
+
+def get_ai_engine() -> AIEngine:
+    global _ai_engine
+    if _ai_engine is None:
+        _ai_engine = AIEngine(db=get_database())
+    return _ai_engine
+
+
+def format_security_audit_html() -> str:
+    report = security_audit.run_security_audit()
+    fw = report.get("firewall", {})
+    f2b = report.get("fail2ban", {})
+    ra = report.get("remote_access", {})
+    ts = ra.get("tailscale", {})
+    cf = ra.get("cloudflared", {})
+    warnings = report.get("warnings", [])
+
+    lines = [
+        f"🛡 <b>XAVFSIZLIK HOLATI (Score: <code>{report['score']}/100</code>)</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"🔥 <b>Firewall ({html.escape(str(fw.get('tool', 'none')))}):</b> <code>{'FAOL' if fw.get('active') else 'FAOL EMAS'}</code>",
+        f"🚫 <b>Fail2ban:</b> <code>{'FAOL' if f2b.get('active') else 'O‘CHIQ'}</code>",
+        f"🔑 <b>SSH muvaffaqiyatsiz urinishlar (oxirgi):</b> <code>{report.get('failed_ssh_attempts_recent', 0)} ta</code>",
+        f"🌐 <b>Ochiq portlar:</b> <code>{report.get('listening_ports_total', 0)} ta</code> | 🐳 <b>Docker 0.0.0.0:</b> <code>{len(report.get('docker_exposed_ports', []))} ta</code>",
+        f"🔒 <b>Tailscale (Private):</b> <code>{'ONLINE ' + html.escape(ts.get('ip', '')) if ts.get('running') else 'O‘CHIQ'}</code>",
+        f"☁️ <b>Cloudflared (Public Tunnel):</b> <code>{'FAOL' if cf.get('running') else 'O‘CHIQ'}</code>",
+        "━━━━━━━━━━━━━━━━━━━━",
+    ]
+    if warnings:
+        lines.append("⚠️ <b>Ogohlantirishlar:</b>")
+        for w in warnings[:6]:
+            lines.append(f"• {html.escape(str(w))}")
+    else:
+        lines.append("✅ Muhim xavfsizlik ogohlantirishlari aniqlanmadi.")
+    return "\n".join(lines)
+
+
+async def send_ai_response_to_message(message: types.Message, prompt: str, user_id: int) -> None:
+    wait_msg = await message.answer("🤖 <i>AI tahlil qilmoqda...</i>", parse_mode=ParseMode.HTML)
+    try:
+        resp = await get_ai_engine().ask(prompt, user_ref=str(user_id), channel="telegram", auto_approve=True)
+    finally:
+        try:
+            await wait_msg.delete()
+        except Exception:
+            pass
+
+    plan_block = ""
+    if resp.plan:
+        plan_lines = "\n".join(f"• {html.escape(step)}" for step in resp.plan[:5])
+        plan_block = f"\n\n🧭 <b>Reja:</b>\n{plan_lines}"
+
+    text = f"🤖 <b>Server Master AI</b> (<code>{html.escape(resp.provider)}</code>)\n━━━━━━━━━━━━━━━━━━━━\n{html.escape(resp.reply[:3200])}{plan_block}"
+    await message.answer(text, parse_mode=ParseMode.HTML)
+
+    for app in resp.pending_approvals:
+        plan_text = "\n".join(f"• {html.escape(str(s))}" for s in app.get("plan", []))
+        app_msg = (
+            f"🔐 <b>TASDIQLASH TALAB QILINADI (Level 2)</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"⚙️ <b>Amal:</b> <code>{html.escape(str(app['action']))}</code>\n"
+            f"🎯 <b>Nishon:</b> <code>{html.escape(str(app['target']))}</code>\n"
+            f"📝 <b>Sabab:</b> {html.escape(str(app['reason']))}\n"
+            f"⚠️ <b>Ta'sir:</b> {html.escape(str(app['impact']))}\n"
+            f"🧭 <b>Reja:</b>\n{plan_text}\n"
+            f"🆔 <b>Approval ID:</b> <code>{html.escape(str(app['id']))}</code>"
+        )
+        await message.answer(
+            app_msg,
+            reply_markup=keyboards.get_approval_inline_keyboard(app["id"]),
+            parse_mode=ParseMode.HTML,
+        )
+
+
 dp = Dispatcher(storage=MemoryStorage())
 
 
@@ -52,39 +139,123 @@ dp = Dispatcher(storage=MemoryStorage())
 # YORDAMCHI MATN FORMATLASH FUNKSIYALARI
 # ==========================================
 def format_server_stats() -> str:
-    """Server ko'rsatkichlarini chiroyli HTML formatga keltirish."""
+    """Server ko'rsatkichlari, texnik xususiyatlar va haroratni tushunarli HTML formatga keltirish."""
     sys_info = server_monitor.get_system_info()
+    hw_info = server_monitor.get_system_hardware_info()
+    cpu_specs = server_monitor.get_cpu_specs()
     cpu_pct = server_monitor.get_cpu_percent(sample_duration=0.2)
     load1, load5, load15 = server_monitor.get_load_average()
+    load_status = server_monitor.get_load_status(load1, cpu_specs["threads"])
     mem = server_monitor.get_memory_usage()
-    disk = server_monitor.get_disk_usage()
+    disks = server_monitor.get_all_disks_usage()
+    temps = server_monitor.get_temperatures()
     uptime = server_monitor.get_uptime()
-    net = server_monitor.get_network_io()
+    net = server_monitor.get_network_details()
     now_str = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%H:%M:%S (%d.%m.%Y)")
 
     cpu_icon = "🟢" if cpu_pct < 60 else ("🟡" if cpu_pct < 85 else "🔴")
     ram_icon = "🟢" if mem["percent"] < 70 else ("🟡" if mem["percent"] < 90 else "🔴")
-    disk_icon = "🟢" if disk["percent"] < 75 else ("🟡" if disk["percent"] < 90 else "🔴")
+
+    freq_str = f"{cpu_specs['cur_ghz']} GHz" if cpu_specs["cur_ghz"] else "-"
+    if cpu_specs["max_ghz"]:
+        freq_str = f"{cpu_specs['cur_ghz']} / {cpu_specs['max_ghz']} GHz"
+
+    temp_lines = "\n".join(server_monitor.format_temp_summary(temps))
+
+    disk_lines = []
+    for d in disks[:4]:
+        d_pct = d["percent"]
+        d_icon = "🟢" if d_pct < 75 else ("🟡" if d_pct < 90 else "🔴")
+        disk_lines.append(
+            f"{d_icon} <b>Disk (<code>{html.escape(d['mount'])}</code>):</b> <code>{d_pct}%</code>\n"
+            f"   └ Ishlatilgan: <code>{d['used_gb']} GB</code> / <code>{d['total_gb']} GB</code> (Bo'sh: <code>{d['free_gb']} GB</code>)"
+        )
+    disks_block = "\n".join(disk_lines)
+
+    swap_line = ""
+    if mem.get("swap_total_gb", 0) > 0:
+        swap_line = f"\n   └ Swap: <code>{mem['swap_used_gb']} GB / {mem['swap_total_gb']} GB ({mem['swap_percent']}%)</code>"
+
+    iface_note = f" ({net['primary_iface']})" if net.get("primary_iface") else ""
 
     text = (
         f"📊 <b>SERVER STATISTIKASI VA HOLATI</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"🖥 <b>Xost:</b> <code>{sys_info['hostname']}</code>\n"
-        f"🐧 <b>OS:</b> <code>{sys_info['os']}</code>\n"
-        f"⚙️ <b>Yadro / Arx:</b> <code>{sys_info['kernel']} ({sys_info['arch']})</code>\n"
+        f"🖥 <b>Xost / Model:</b> <code>{html.escape(sys_info['hostname'])}</code> | <code>{html.escape(hw_info['machine_model'])}</code>\n"
+        f"🧩 <b>CPU:</b> <code>{html.escape(cpu_specs['model'])}</code>\n"
+        f"   └ Yadrolar: <code>{cpu_specs['threads']} ta</code> | Chastota: <code>{freq_str}</code>\n"
+        f"🐧 <b>OS:</b> <code>{html.escape(sys_info['os'])}</code> (<code>{sys_info['arch']}</code>)\n"
         f"⏱ <b>Uptime:</b> <code>{uptime}</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🌡 <b>Haroratlar (Sensors):</b>\n"
+        f"{temp_lines}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
         f"{cpu_icon} <b>CPU bandligi:</b> <code>{cpu_pct}%</code>\n"
-        f"📈 <b>Load Average:</b> <code>{load1}, {load5}, {load15}</code>\n\n"
-        f"{ram_icon} <b>RAM (Operativ xotira):</b> <code>{mem['percent']}%</code>\n"
-        f"   └ Ishlatilgan: <code>{mem['used_mb']} MB</code> / <code>{mem['total_mb']} MB</code>\n"
-        f"   └ Bo'sh / Mavjud: <code>{mem['avail_mb']} MB</code>\n\n"
-        f"{disk_icon} <b>Disk (Asosiy /):</b> <code>{disk['percent']}%</code>\n"
-        f"   └ Ishlatilgan: <code>{disk['used_gb']} GB</code> / <code>{disk['total_gb']} GB</code>\n"
-        f"   └ Bo'sh joy: <code>{disk['free_gb']} GB</code>\n\n"
-        f"🌐 <b>Tarmoq (Trafik):</b>\n"
-        f"   └ Qabul qilindi (RX): <code>{net['rx_mb']} MB</code>\n"
-        f"   └ Uzatildi (TX): <code>{net['tx_mb']} MB</code>\n"
+        f"📈 <b>Yuklama (Load):</b> <code>{load1}, {load5}, {load15}</code> — {load_status}\n\n"
+        f"{ram_icon} <b>RAM (Tezkor xotira):</b> <code>{mem['percent']}%</code>\n"
+        f"   └ Ishlatilgan: <code>{mem['used_gb']} GB</code> / <code>{mem['total_gb']} GB</code>\n"
+        f"   └ Bo'sh / Mavjud: <code>{mem['avail_gb']} GB</code>{swap_line}\n\n"
+        f"{disks_block}\n\n"
+        f"🌐 <b>Tarmoq ({html.escape(net['local_ip'])}{html.escape(iface_note)}):</b>\n"
+        f"   └ Qabul (RX): <code>{net['rx_human']}</code> | Uzatildi (TX): <code>{net['tx_human']}</code>\n"
+        f"   └ Faol TCP ulanishlar: <code>{net['active_tcp']} ta</code>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🕒 <i>Yangilangan vaqt: {now_str}</i>"
+    )
+    return text
+
+
+def format_detailed_specs() -> str:
+    """Serverning to'liq apparat xususiyatlari (Specs), disklar va barcha harorat datchiklari."""
+    sys_info = server_monitor.get_system_info()
+    hw_info = server_monitor.get_system_hardware_info()
+    cpu_specs = server_monitor.get_cpu_specs()
+    mem = server_monitor.get_memory_usage()
+    phys_disks = server_monitor.get_physical_disks()
+    temps = server_monitor.get_temperatures()
+    net = server_monitor.get_network_details()
+    now_str = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%H:%M:%S (%d.%m.%Y)")
+
+    temp_by_dev = {d["device"]: d for d in temps.get("disk_temps", [])}
+    disk_lines = []
+    for d in phys_disks:
+        t_info = temp_by_dev.get(d["name"])
+        t_str = f" | {t_info['status_icon']} <code>{t_info['temp_c']}°C</code>" if t_info else ""
+        disk_lines.append(
+            f"   • <code>{html.escape(d['name'])}</code> [{html.escape(d['type'])}]: "
+            f"<b>{html.escape(d['model'])}</b> — <code>{d['size_gb']} GB</code>{t_str}"
+        )
+    phys_disks_block = "\n".join(disk_lines) if disk_lines else "   • <i>Fizik disklar aniqlanmadi</i>"
+    temp_lines = "\n".join(server_monitor.format_temp_summary(temps))
+
+    gpu_line = f"\n🎮 <b>GPU:</b> <code>{html.escape(hw_info['gpu'])}</code>" if hw_info.get("gpu") else ""
+    cache_line = f" | Kesh: <code>{html.escape(cpu_specs['cache'])}</code>" if cpu_specs.get("cache") else ""
+    freq_line = (
+        f"<code>{cpu_specs['cur_mhz']:.0f} MHz</code> (Maks: <code>{cpu_specs['max_mhz']:.0f} MHz</code>)"
+        if cpu_specs.get("max_mhz")
+        else f"<code>{cpu_specs['cur_mhz']:.0f} MHz</code>"
+    )
+
+    text = (
+        f"🖥 <b>SERVER TEXNIK XUSUSIYATLARI (SPECS) & HARORAT</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🏷 <b>Qurilma:</b> <code>{html.escape(hw_info['machine_model'])}</code>\n"
+        f"🖥 <b>Hostname:</b> <code>{html.escape(sys_info['hostname'])}</code>\n"
+        f"🐧 <b>OS:</b> <code>{html.escape(sys_info['os'])}</code>\n"
+        f"⚙️ <b>Yadro / Arx:</b> <code>{html.escape(sys_info['kernel'])} ({sys_info['arch']})</code>{gpu_line}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🧩 <b>Protsessor (CPU):</b>\n"
+        f"   └ Model: <code>{html.escape(cpu_specs['model'])}</code>\n"
+        f"   └ Yadro / Oqim: <code>{cpu_specs['physical_cores']} / {cpu_specs['threads']}</code>{cache_line}\n"
+        f"   └ Chastota: {freq_line}\n\n"
+        f"🧠 <b>Xotira (RAM & Swap):</b>\n"
+        f"   └ RAM: <code>{mem['used_gb']} GB / {mem['total_gb']} GB ({mem['percent']}%)</code>\n"
+        f"   └ Swap: <code>{mem['swap_used_gb']} GB / {mem['swap_total_gb']} GB ({mem['swap_percent']}%)</code>\n\n"
+        f"💾 <b>Fizik Disklar va SMART Harorat:</b>\n"
+        f"{phys_disks_block}\n\n"
+        f"🌡 <b>Barcha Harorat Datchiklari:</b>\n"
+        f"{temp_lines}\n\n"
+        f"🌐 <b>Tarmoq:</b> <code>{html.escape(net['local_ip'])}</code> | TCP faol: <code>{net['active_tcp']} ta</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"🕒 <i>Yangilangan vaqt: {now_str}</i>"
     )
@@ -233,7 +404,8 @@ def format_monitoring_status() -> str:
         f"⚙️ <b>Kuzatilayotgan servislar ({len(config.MONITORED_SERVICES)} ta):</b>\n{services_str}\n\n"
         f"📜 <b>Kuzatilayotgan log fayllar:</b>\n{logs_str}\n\n"
         f"📈 <b>Alert chegaralari:</b>\n"
-        f"   └ CPU: <code>{config.CPU_THRESHOLD}%</code> | RAM: <code>{config.RAM_THRESHOLD}%</code> | Disk: <code>{config.DISK_THRESHOLD}%</code>\n"
+        f"   └ CPU: <code>{config.CPU_THRESHOLD}%</code> | RAM: <code>{config.RAM_THRESHOLD}%</code> | Disk: <code>{config.DISK_THRESHOLD}%</code> | Harorat: <code>{config.TEMP_THRESHOLD}°C</code>\n"
+        f"🛡 <b>Minimal alert darajasi:</b> <code>{config.MIN_ALERT_SEVERITY}</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"👥 <b>Ogohlantirish oluvchi faol adminlar ({len(admins)} ta):</b>\n{admins_str}\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -258,8 +430,17 @@ async def command_start_handler(message: types.Message, state: FSMContext):
         )
         await message.answer(text, reply_markup=keyboards.admin_main_keyboard, parse_mode=ParseMode.HTML)
     else:
+        if not auth_manager.is_telegram_user_allowed(user_id):
+            await message.answer("⛔️ Sizning Telegram ID ingiz ushbu serverni boshqarish ro'yxatida emas.")
+            return
+
+        locked, rem = auth_manager.is_login_locked(user_id)
+        if locked:
+            await message.answer(f"⏳ Juda ko'p noto'g'ri urinish! {rem} soniyadan keyin qayta urinib ko'ring.")
+            return
+
         text = (
-            f"Salom, <b>{full_name}</b>!\n\n"
+            f"Salom, <b>{html.escape(full_name)}</b>!\n\n"
             f"🔒 <b>Tizim himoyalangan!</b>\n"
             f"Ushbu bot server monitoringi va to'liq boshqaruvi uchun maxsus Master Tool botidir.\n\n"
             f"Kirish uchun, iltimos, <b>Admin Logini</b>ni kiriting:"
@@ -291,6 +472,15 @@ async def login_command_handler(message: types.Message, state: FSMContext):
             "✅ Siz allaqachon tizimga kirgansiz!",
             reply_markup=keyboards.admin_main_keyboard,
         )
+        return
+
+    if not auth_manager.is_telegram_user_allowed(user_id):
+        await message.answer("⛔️ Sizning Telegram ID ingiz ushbu serverni boshqarish ro'yxatida emas.")
+        return
+
+    locked, rem = auth_manager.is_login_locked(user_id)
+    if locked:
+        await message.answer(f"⏳ Juda ko'p noto'g'ri urinish! {rem} soniyadan keyin qayta urinib ko'ring.")
         return
 
     await state.set_state(LoginStates.waiting_for_username)
@@ -336,13 +526,13 @@ async def process_password(message: types.Message, state: FSMContext):
     if is_ok:
         text = (
             f"🎉 <b>Muvaffaqiyatli kirdingiz!</b>\n\n"
-            f"Xush kelibsiz, <b>{full_name}</b>. Siz server administratori sifatida tasdiqlandingiz.\n\n"
+            f"Xush kelibsiz, <b>{html.escape(full_name)}</b>. Siz server administratori sifatida tasdiqlandingiz.\n\n"
             f"Endi bot orqali serverda istalgan amalni bajarishingiz mumkin:\n"
-            f"• 💻 <b>Root Terminal:</b> <code>/sh &lt;komanda&gt;</code> orqali to'liq boshqaruv;\n"
-            f"• 🚀 <b>Loyihalar Hubi:</b> PM2, Docker, Systemd bot/backend loyihalarni boshqarish;\n"
-            f"• 🌐 <b>Tarmoq & Portlar:</b> Eshitilayotgan barcha ochiq portlarni ko'rish;\n"
-            f"• 📜 <b>Loglar & Tozalash:</b> Loglarni ko'rish, fayl yuklash va kesh tozalash;\n"
-            f"• 🟢 <b>Boot Alert:</b> Server o'chib yongan zahoti Telegramga darhol xabar kelishi."
+            f"• 🤖 <b>AI Assistant:</b> <code>/ai &lt;so'rov&gt;</code> yoki oddiy matn orqali serverni boshqarish;\n"
+            f"• 💻 <b>Root Terminal:</b> <code>/sh &lt;komanda&gt;</code> orqali boshqaruv;\n"
+            f"• 🚀 <b>Loyihalar Hubi:</b> PM2, Docker, Systemd loyihalarini boshqarish;\n"
+            f"• 🛡 <b>Xavfsizlik & Incidentlar:</b> <code>/security</code>, <code>/approvals</code>, <code>/report</code>;\n"
+            f"• 🌐 <b>Tarmoq & Portlar:</b> Eshitilayotgan barcha ochiq portlarni ko'rish."
         )
         await message.answer(text, reply_markup=keyboards.admin_main_keyboard, parse_mode=ParseMode.HTML)
     else:
@@ -449,7 +639,7 @@ async def process_terminal_input(message: types.Message, state: FSMContext):
         return
 
     # Asosiy menyu tugmalaridan biri bosilgan bo'lsa
-    if cmd in ("📊 Server Statlari", "⚡️ Top Jarayonlar", "🚀 Loyihalar & Saytlar", "⚙️ Servislar & Docker", "🌐 Tarmoq & Portlar", "📜 Loglar & Tozalash", "🔔 Tizim Holati", "🚪 Chiqish"):
+    if cmd in ("📊 Server Statlari", "⚡️ Top Jarayonlar", "🚀 Loyihalar & Saytlar", "⚙️ Servislar & Docker", "🌐 Tarmoq & Portlar", "📜 Loglar & Tozalash", "🔔 Tizim Holati", "🤖 AI Assistant", "🛡 Xavfsizlik & Incidentlar", "🚪 Chiqish"):
         await state.clear()
         # Marshrutlaymiz
         if cmd == "📊 Server Statlari":
@@ -466,6 +656,10 @@ async def process_terminal_input(message: types.Message, state: FSMContext):
             await logs_handler(message)
         elif cmd == "🔔 Tizim Holati":
             await status_handler(message)
+        elif cmd == "🤖 AI Assistant":
+            await ai_menu_handler(message, state)
+        elif cmd == "🛡 Xavfsizlik & Incidentlar":
+            await security_handler(message)
         elif cmd == "🚪 Chiqish":
             await logout_handler(message, state)
         return
@@ -603,6 +797,17 @@ async def server_stats_handler(message: types.Message):
     await message.answer(text, reply_markup=keyboards.get_stats_inline_keyboard(), parse_mode=ParseMode.HTML)
 
 
+@dp.message(Command("specs", "temp"))
+async def server_specs_handler(message: types.Message):
+    user_id = message.from_user.id
+    if not auth_manager.is_authenticated(user_id):
+        await message.answer("⛔️ Ruxsat etilmadi! Avval /login qiling.", reply_markup=keyboards.login_keyboard)
+        return
+
+    text = format_detailed_specs()
+    await message.answer(text, reply_markup=keyboards.get_specs_inline_keyboard(), parse_mode=ParseMode.HTML)
+
+
 @dp.message(F.text == "⚡️ Top Jarayonlar")
 @dp.message(Command("top"))
 async def top_processes_handler(message: types.Message):
@@ -709,6 +914,24 @@ async def callback_show_stats(callback: types.CallbackQuery):
             parse_mode=ParseMode.HTML,
         )
         await callback.answer()
+    except Exception:
+        await callback.answer()
+
+
+@dp.callback_query(F.data == "show_specs")
+async def callback_show_specs(callback: types.CallbackQuery):
+    if not auth_manager.is_authenticated(callback.from_user.id):
+        await callback.answer("⛔️ Ruxsat yo'q!", show_alert=True)
+        return
+
+    text = format_detailed_specs()
+    try:
+        await callback.message.edit_text(
+            text,
+            reply_markup=keyboards.get_specs_inline_keyboard(),
+            parse_mode=ParseMode.HTML,
+        )
+        await callback.answer("✅ Yangilandi!")
     except Exception:
         await callback.answer()
 
@@ -1015,8 +1238,9 @@ async def callback_log_filter(callback: types.CallbackQuery):
 
     category = callback.data.replace("log_filter_", "")
     cat_names = {
-        "all": "Barcha Harakatlar",
+        "all": "Barcha Muhim Harakatlar",
         "security": "Xavfsizlik & Loginlar",
+        "system": "Tizim (Shutdown / OOM / Kernel)",
         "service": "Servislar Amallari",
         "error": "Xatoliklar (Errors)",
         "warning": "Ogohlantirishlar (Warnings)",
@@ -1092,6 +1316,250 @@ async def callback_trigger_test_act(callback: types.CallbackQuery):
 
 
 # ==========================================
+# AI ASSISTANT, XAVFSIZLIK, INCIDENTLAR VA APPROVALS
+# ==========================================
+@dp.message(F.text == "🤖 AI Assistant")
+@dp.message(Command("ai"))
+async def ai_menu_handler(message: types.Message, state: FSMContext):
+    user_id = message.from_user.id
+    if not auth_manager.is_authenticated(user_id):
+        await message.answer("⛔️ Ruxsat etilmadi! Avval /login qiling.", reply_markup=keyboards.login_keyboard)
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if (message.text or "").startswith("/ai") and len(parts) > 1 and parts[1].strip():
+        await send_ai_response_to_message(message, parts[1].strip(), user_id)
+        return
+
+    await state.set_state(AIStates.in_ai_chat)
+    await message.answer(
+        "🤖 <b>SERVER MASTER AI ASSISTANT</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Serveringiz haqida istalgan savolni oddiy tilda yozing.\n"
+        "Masalan:\n"
+        "• <i>Check my server health</i>\n"
+        "• <i>Find containers consuming the most RAM</i>\n"
+        "• <i>Why is Immich not working?</i>\n"
+        "• <i>Check my server security</i>\n\n"
+        "Chiqish uchun: <code>/exit</code>",
+        reply_markup=keyboards.get_ai_inline_keyboard(),
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@dp.message(F.text == "🛡 Xavfsizlik & Incidentlar")
+@dp.message(Command("security"))
+async def security_handler(message: types.Message):
+    if not auth_manager.is_authenticated(message.from_user.id):
+        await message.answer("⛔️ Ruxsat etilmadi! Avval /login qiling.", reply_markup=keyboards.login_keyboard)
+        return
+    text = format_security_audit_html()
+    await message.answer(text, reply_markup=keyboards.get_security_inline_keyboard(), parse_mode=ParseMode.HTML)
+
+
+@dp.message(Command("incidents"))
+async def incidents_handler(message: types.Message):
+    if not auth_manager.is_authenticated(message.from_user.id):
+        await message.answer("⛔️ Ruxsat etilmadi!")
+        return
+    incs = IncidentManager(db=get_database()).list_incidents(limit=10)
+    if not incs:
+        await message.answer("✅ Hozircha qayd etilgan incidentlar yo'q.")
+        return
+    lines = ["🚨 <b>SO'NGGI INCIDENTLAR:</b>", "━━━━━━━━━━━━━━━━━━━━"]
+    for inc in incs:
+        lines.append(
+            f"• <code>{html.escape(inc['id'])}</code> [{html.escape(inc['status'].upper())}] "
+            f"<b>{html.escape(inc['title'])}</b>\n  └ {html.escape(inc['diagnosis'][:120])}"
+        )
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+@dp.message(Command("approvals"))
+async def approvals_handler(message: types.Message):
+    if not auth_manager.is_authenticated(message.from_user.id):
+        await message.answer("⛔️ Ruxsat etilmadi!")
+        return
+    pending = PermissionEngine(db=get_database()).list_pending_approvals()
+    if not pending:
+        await message.answer("✅ Kutilayotgan tasdiqlash so'rovlari yo'q.")
+        return
+    for app in pending[:5]:
+        text = (
+            f"🔐 <b>TASDIQLASH SO'ROVI:</b> <code>{html.escape(app['id'])}</code>\n"
+            f"⚙️ <b>Amal:</b> <code>{html.escape(app['action'])}</code> | 🎯 <b>Nishon:</b> <code>{html.escape(app['target'])}</code>\n"
+            f"📝 <b>Sabab:</b> {html.escape(app['reason'])}"
+        )
+        await message.answer(text, reply_markup=keyboards.get_approval_inline_keyboard(app["id"]), parse_mode=ParseMode.HTML)
+
+
+@dp.message(Command("report"))
+async def report_handler(message: types.Message):
+    if not auth_manager.is_authenticated(message.from_user.id):
+        await message.answer("⛔️ Ruxsat etilmadi!")
+        return
+    await send_ai_response_to_message(message, "Generate a daily server report", message.from_user.id)
+
+
+@dp.callback_query(F.data.startswith("ai_q:"))
+async def callback_ai_quick(callback: types.CallbackQuery):
+    if not auth_manager.is_authenticated(callback.from_user.id):
+        await callback.answer("⛔️ Ruxsat yo'q!", show_alert=True)
+        return
+    prompt = callback.data.split(":", 1)[1]
+    await callback.answer("🤖 AI ishlamoqda...")
+    await send_ai_response_to_message(callback.message, prompt, callback.from_user.id)
+
+
+@dp.callback_query(F.data == "refresh_security")
+async def callback_refresh_security(callback: types.CallbackQuery):
+    if not auth_manager.is_authenticated(callback.from_user.id):
+        await callback.answer("⛔️ Ruxsat yo'q!", show_alert=True)
+        return
+    text = format_security_audit_html()
+    try:
+        await callback.message.edit_text(text, reply_markup=keyboards.get_security_inline_keyboard(), parse_mode=ParseMode.HTML)
+        await callback.answer("✅ Yangilandi!")
+    except Exception:
+        await callback.answer()
+
+
+@dp.callback_query(F.data == "show_incidents")
+async def callback_show_incidents(callback: types.CallbackQuery):
+    if not auth_manager.is_authenticated(callback.from_user.id):
+        await callback.answer("⛔️ Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer()
+    incs = IncidentManager(db=get_database()).list_incidents(limit=10)
+    if not incs:
+        await callback.message.answer("✅ Hozircha incidentlar yo'q.")
+        return
+    lines = ["🚨 <b>SO'NGGI INCIDENTLAR:</b>", "━━━━━━━━━━━━━━━━━━━━"]
+    for inc in incs:
+        lines.append(f"• <code>{html.escape(inc['id'])}</code> [{html.escape(inc['status'])}] <b>{html.escape(inc['title'])}</b>")
+    await callback.message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+@dp.callback_query(F.data == "show_approvals")
+async def callback_show_approvals(callback: types.CallbackQuery):
+    if not auth_manager.is_authenticated(callback.from_user.id):
+        await callback.answer("⛔️ Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer()
+    pending = PermissionEngine(db=get_database()).list_pending_approvals()
+    if not pending:
+        await callback.message.answer("✅ Kutilayotgan ruxsat so'rovlari yo'q.")
+        return
+    for app in pending[:5]:
+        await callback.message.answer(
+            f"🔐 <b>{html.escape(app['action'])}</b> → <code>{html.escape(app['target'])}</code>",
+            reply_markup=keyboards.get_approval_inline_keyboard(app["id"]),
+            parse_mode=ParseMode.HTML,
+        )
+
+
+@dp.callback_query(F.data == "show_daily_report")
+async def callback_show_daily_report(callback: types.CallbackQuery):
+    if not auth_manager.is_authenticated(callback.from_user.id):
+        await callback.answer("⛔️ Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer("📋 Hisobot tayyorlanmoqda...")
+    await send_ai_response_to_message(callback.message, "Generate a daily server report", callback.from_user.id)
+
+
+@dp.callback_query(F.data.startswith("app_yes:") | F.data.startswith("app_no:"))
+async def callback_approval_decision(callback: types.CallbackQuery):
+    user_id = callback.from_user.id
+    if not auth_manager.is_authenticated(user_id):
+        await callback.answer("⛔️ Ruxsat yo'q!", show_alert=True)
+        return
+
+    approve = callback.data.startswith("app_yes:")
+    aid = callback.data.split(":", 1)[1]
+    engine = get_ai_engine()
+    ok, msg, item = engine.registry.permissions.decide_approval(aid, actor=f"tg:{user_id}", approve=approve)
+    if not ok or not item:
+        await callback.answer(f"⚠️ {msg}", show_alert=True)
+        return
+
+    if not approve:
+        await callback.message.edit_text(
+            f"❌ <b>Amal rad etildi:</b> <code>{html.escape(item['action'])}</code> ({html.escape(item['target'])})",
+            parse_mode=ParseMode.HTML,
+        )
+        await callback.answer("Rad etildi")
+        return
+
+    await callback.answer("⏳ Tasdiqlandi! Bajarilmoqda...")
+    exec_res = await engine.registry.execute_tool(
+        item["action"],
+        item["args"],
+        actor=f"tg:{user_id}",
+        channel="telegram",
+        approval_id=aid,
+    )
+    status = exec_res.get("status", "unknown")
+    summary_json = html.escape(redact_secrets(str(exec_res.get("result") or exec_res.get("error") or "")))[:1800]
+    await callback.message.edit_text(
+        f"✅ <b>TASDIQLANDI VA BAJARILDI ({html.escape(status.upper())})</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"⚙️ <b>Amal:</b> <code>{html.escape(item['action'])}</code>\n"
+        f"🎯 <b>Nishon:</b> <code>{html.escape(item['target'])}</code>\n"
+        f"<pre>{summary_json}</pre>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@dp.message(StateFilter(AIStates.in_ai_chat))
+async def process_ai_chat_input(message: types.Message, state: FSMContext):
+    user_id = message.from_user.id
+    if not auth_manager.is_authenticated(user_id):
+        await state.clear()
+        return
+    txt = (message.text or "").strip()
+    if txt.lower() in ("/exit", "exit", "quit", "/cancel", "❌ bekor qilish"):
+        await state.clear()
+        await message.answer("🚪 AI rejimidan chiqildi.", reply_markup=keyboards.admin_main_keyboard)
+        return
+    if txt in ("📊 Server Statlari", "⚡️ Top Jarayonlar", "🚀 Loyihalar & Saytlar", "💻 Terminal & Shell", "⚙️ Servislar & Docker", "🌐 Tarmoq & Portlar", "📜 Loglar & Tozalash", "🔔 Tizim Holati", "🛡 Xavfsizlik & Incidentlar", "🚪 Chiqish"):
+        await state.clear()
+        if txt == "📊 Server Statlari":
+            await server_stats_handler(message)
+        elif txt == "⚡️ Top Jarayonlar":
+            await top_processes_handler(message)
+        elif txt == "🚀 Loyihalar & Saytlar":
+            await projects_menu_handler(message)
+        elif txt == "💻 Terminal & Shell":
+            await terminal_menu_handler(message, state)
+        elif txt == "⚙️ Servislar & Docker":
+            await services_status_handler(message)
+        elif txt == "🌐 Tarmoq & Portlar":
+            await network_ports_handler(message)
+        elif txt == "📜 Loglar & Tozalash":
+            await logs_handler(message)
+        elif txt == "🔔 Tizim Holati":
+            await status_handler(message)
+        elif txt == "🛡 Xavfsizlik & Incidentlar":
+            await security_handler(message)
+        elif txt == "🚪 Chiqish":
+            await logout_handler(message, state)
+        return
+    await send_ai_response_to_message(message, txt, user_id)
+
+
+@dp.message(StateFilter(None), F.text & ~F.text.startswith("/"))
+async def natural_language_fallback_handler(message: types.Message):
+    """Avtorizatsiyadan o'tgan adminning oddiy matnli xabarlarini AI Assistant ga yo'naltirish."""
+    user_id = message.from_user.id
+    if not auth_manager.is_authenticated(user_id):
+        return
+    txt = (message.text or "").strip()
+    if not txt:
+        return
+    await send_ai_response_to_message(message, txt, user_id)
+
+
+# ==========================================
 # ASOSIY ISHGA TUSHIRISH (MAIN)
 # ==========================================
 async def main():
@@ -1100,16 +1568,28 @@ async def main():
         print("\n[XATOLIK] BOT_TOKEN topilmadi! .env fayliga BOT_TOKEN=... ni kiriting.\n")
         return
 
+    db = get_database()
     bot = Bot(token=config.BOT_TOKEN)
 
-    # Server monitoring fon jarayonini ishga tushiramiz (Boot Notifier va Alertlar)
+    local_api: LocalAgentServer | None = None
+    if getattr(config, "LOCAL_API_ENABLED", True):
+        local_api = LocalAgentServer(db=db, ai_engine=get_ai_engine())
+        await local_api.start()
+
+    cf_client = CloudflareAgentClient(db=db, ai_engine=get_ai_engine())
+
+    # Server monitoring va Cloudflare outbound sync fon jarayonlari
     monitor_task = asyncio.create_task(background_tasks.start_server_monitoring(bot))
+    cf_task = asyncio.create_task(cf_client.run_loop())
 
     try:
         logger.info("SysAdmin & DevOps Master Tool Boti ishga tushmoqda...")
         await dp.start_polling(bot)
     finally:
         monitor_task.cancel()
+        cf_task.cancel()
+        if local_api:
+            await local_api.stop()
         await bot.session.close()
         logger.info("Bot to'xtatildi.")
 

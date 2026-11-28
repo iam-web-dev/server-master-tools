@@ -1,34 +1,41 @@
 import asyncio
+import html
 import logging
 import os
 import shutil
 import subprocess
 
 import server_monitor
+from core.security import is_sensitive_path, redact_secrets
 
 logger = logging.getLogger(__name__)
 
 
 def tail_file(filepath: str, lines: int = 40) -> tuple[bool, str]:
     """Faylning oxirgi qatorlarini xotirani to'ldirmasdan xavfsiz o'qish."""
-    clean_path = os.path.abspath(filepath.strip())
+    clean_path = os.path.realpath(os.path.abspath(filepath.strip()))
+    if is_sensitive_path(clean_path):
+        return False, f"⛔️ Xavfsizlik siyosati: maxfiy faylni o'qish taqiqlangan: <code>{html.escape(clean_path)}</code>"
+
     if not os.path.exists(clean_path):
-        return False, f"⚠️ Fayl topilmadi: <code>{clean_path}</code>"
+        return False, f"⚠️ Fayl topilmadi: <code>{html.escape(clean_path)}</code>"
 
     if os.path.isdir(clean_path):
-        return False, f"⚠️ Bu katalog (papka), fayl emas: <code>{clean_path}</code>"
+        return False, f"⚠️ Bu katalog (papka), fayl emas: <code>{html.escape(clean_path)}</code>"
+
+    safe_lines = min(max(1, int(lines)), 500)
 
     # 1. Agar tizimda tail buyrug'i mavjud bo'lsa (Linux da eng tezkor va xavfsiz)
     if shutil.which("tail"):
         try:
             res = subprocess.run(
-                ["tail", "-n", str(lines), clean_path],
+                ["tail", "-n", str(safe_lines), clean_path],
                 capture_output=True,
                 text=True,
                 timeout=3,
                 errors="replace",
             )
-            out = res.stdout
+            out = redact_secrets(res.stdout)
             if not out.strip():
                 out = "(Fayl bo'sh)"
             return True, out
@@ -43,13 +50,13 @@ def tail_file(filepath: str, lines: int = 40) -> tuple[bool, str]:
             if file_size > buffer_size:
                 f.seek(file_size - buffer_size)
             all_lines = f.readlines()
-            tail_lines = all_lines[-lines:] if file_size <= buffer_size else all_lines[1:][-lines:]
-            content = "".join(tail_lines)
+            tail_lines = all_lines[-safe_lines:] if file_size <= buffer_size else all_lines[1:][-safe_lines:]
+            content = redact_secrets("".join(tail_lines))
             if not content.strip():
                 content = "(Fayl bo'sh)"
             return True, content
     except Exception as e:
-        return False, f"❌ Faylni o'qishda xatolik: {e}"
+        return False, f"❌ Faylni o'qishda xatolik: {html.escape(str(e))}"
 
 
 def prepare_file_for_download(filepath: str, max_size_mb: int = 45) -> tuple[bool, str, bytes | None, str]:
@@ -57,14 +64,17 @@ def prepare_file_for_download(filepath: str, max_size_mb: int = 45) -> tuple[boo
     Faylni Telegram orqali yuklashga tayyorlash.
     Qaytaradi: (ok, message, file_bytes, filename)
     """
-    clean_path = os.path.abspath(filepath.strip())
+    clean_path = os.path.realpath(os.path.abspath(filepath.strip()))
     filename = os.path.basename(clean_path)
 
+    if is_sensitive_path(clean_path):
+        return False, f"⛔️ Xavfsizlik siyosati: maxfiy faylni yuklab olish taqiqlangan: <code>{html.escape(clean_path)}</code>", None, filename
+
     if not os.path.exists(clean_path):
-        return False, f"⚠️ Fayl topilmadi: <code>{clean_path}</code>", None, filename
+        return False, f"⚠️ Fayl topilmadi: <code>{html.escape(clean_path)}</code>", None, filename
 
     if os.path.isdir(clean_path):
-        return False, f"⚠️ Bu katalog: <code>{clean_path}</code>. Faqat fayllarni yuklash mumkin.", None, filename
+        return False, f"⚠️ Bu katalog: <code>{html.escape(clean_path)}</code>. Faqat fayllarni yuklash mumkin.", None, filename
 
     try:
         size_bytes = os.path.getsize(clean_path)

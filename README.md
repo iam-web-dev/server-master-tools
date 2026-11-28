@@ -122,6 +122,20 @@ Bots/
 ├── keyboards.py              # Reply va barcha interaktiv Inline klaviaturalar
 ├── install_service.sh        # Debian 13 minimal autostart o'rnatuvchi
 ├── server-master-bot.service # Systemd unit konfiguratsiyasi
-├── tests/                    # 29 ta to'liq unit va e2e testlar
-└── docs/                     # Arxitektura va ijro rejalari
+├── tests/                    # Unit va integratsiya testlari
+└── docs/                     # Arxitektura, Debian 13, Cloudflare va Tailscale qo'llanmalari
 ```
+
+---
+
+## 🤖 AI Platform, Web Dashboard & Cloudflare Gateway (v2.0)
+
+Loyiha to'liq AI boshqaruv platformasiga kengaytirilgan:
+- **AI Engine & Safe Tools (`core/ai_engine.py`, `core/tools.py`)**: `/ai <so'rov>` yoki «🤖 AI Assistant» orqali tabiiy tilda boshqarish (`OpenAI-compatible` / `Cloudflare Workers AI` / lokal fallback).
+- **Permission Engine (`core/permissions.py`)**: Level 1 (avtomatik o'qish), Level 2 (TTL + parametrga bog'langan egasi tasdig'i), Level 3 (taqiqlangan xavfli amallar).
+- **Cloudflare Workers API (`workers/`)**: D1 + Durable Objects + HMAC-SHA256 + replay himoyasi.
+- **Web Dashboard (`dashboard/`)**: React + TypeScript + Vite + Tailwind CSS + TanStack Query + Recharts.
+- **Qo'llanmalar**:
+  - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+  - [docs/DEPLOYMENT_DEBIAN13.md](docs/DEPLOYMENT_DEBIAN13.md)
+  - [docs/CLOUDFLARE_AND_TAILSCALE.md](docs/CLOUDFLARE_AND_TAILSCALE.md)

@@ -9,6 +9,8 @@ import signal
 import subprocess
 
 import config
+import docker_manager
+from core.security import is_path_within, redact_secrets, validate_identifier
 
 logger = logging.getLogger(__name__)
 
@@ -63,21 +65,24 @@ def get_directory_projects() -> list[dict]:
 
             # 2. Agar systemd inactive bo'lsa, processlar orasidan qidiramiz
             if status != "active":
-                try:
-                    # Ushbu loyiha papkasidan ishlayotgan jarayonlarni qidirish
-                    pgrep = subprocess.run(
-                        ["pgrep", "-f", proj_path],
-                        capture_output=True,
-                        text=True,
-                        timeout=2,
-                    )
-                    if pgrep.returncode == 0 and pgrep.stdout.strip():
-                        pids = pgrep.stdout.strip().split()
-                        active_pids = [p for p in pids if int(p) != os.getpid()]
-                        if active_pids:
-                            status = f"running (PID: {','.join(active_pids[:2])})"
-                except Exception:
-                    pass
+                if os.path.abspath(__file__).startswith(os.path.abspath(proj_path) + os.sep):
+                    status = f"active (self, PID: {os.getpid()})"
+                else:
+                    try:
+                        # Ushbu loyiha papkasidan ishlayotgan jarayonlarni qidirish
+                        pgrep = subprocess.run(
+                            ["pgrep", "-f", proj_path],
+                            capture_output=True,
+                            text=True,
+                            timeout=2,
+                        )
+                        if pgrep.returncode == 0 and pgrep.stdout.strip():
+                            pids = pgrep.stdout.strip().split()
+                            active_pids = [p for p in pids if int(p) != os.getpid()]
+                            if active_pids:
+                                status = f"running (PID: {','.join(active_pids[:2])})"
+                    except Exception:
+                        pass
 
             # Turi va tafsiloti
             if has_manage:
@@ -180,37 +185,18 @@ def get_pm2_projects() -> list[dict]:
 
 
 def get_docker_containers() -> list[dict]:
-    """Docker konteynerlari ro'yxati."""
-    if not _is_tool_available("docker"):
-        return []
-
-    try:
-        cmd = ["docker", "ps", "-a", "--format", "{{json .}}"]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
-        if res.returncode == 0 and res.stdout.strip():
-            containers = []
-            for line in res.stdout.strip().split("\n"):
-                if not line.strip():
-                    continue
-                try:
-                    obj = json.loads(line)
-                    c_id = obj.get("ID", "")
-                    c_name = obj.get("Names", c_id)
-                    state = obj.get("State", "unknown")
-                    image = obj.get("Image", "")
-                    containers.append({
-                        "id": c_name or c_id,
-                        "name": c_name or c_id,
-                        "type": "docker",
-                        "status": state,
-                        "details": f"Image: {image[:20]} | Status: {obj.get('Status', '')}",
-                    })
-                except Exception:
-                    continue
-            return containers
-    except Exception as e:
-        logger.debug(f"Docker konteynerlarini olishda xato: {e}")
-    return []
+    """Docker konteynerlari ro'yxati (docker_manager orqali)."""
+    containers = []
+    for c in docker_manager.get_containers_summary_sync():
+        name = c["name"] or c["id"]
+        containers.append({
+            "id": name,
+            "name": name,
+            "type": "docker",
+            "status": c["state"],
+            "details": f"Image: {c['image'][:20]} | Status: {c['status_str']}",
+        })
+    return containers
 
 
 def get_standalone_processes() -> list[dict]:
@@ -291,10 +277,17 @@ async def control_project(proj_type: str, proj_id: str, action: str) -> tuple[bo
     """
     allowed_actions = ("start", "stop", "restart", "status")
     if action not in allowed_actions:
-        return False, f"⚠️ Noto'g'ri amal: «{action}». Ruxsat etilgan: {', '.join(allowed_actions)}"
+        return False, f"⚠️ Noto'g'ri amal: «{html.escape(action)}». Ruxsat etilgan: {', '.join(allowed_actions)}"
+
+    ok_id, clean_id = validate_identifier(proj_id, "proj_id")
+    if not ok_id:
+        return False, f"⚠️ {html.escape(clean_id)}"
+    proj_id = clean_id
 
     projects_dir = getattr(config, "PROJECTS_DIR", "/home/server/Projects")
     proj_path = os.path.join(projects_dir, proj_id)
+    if not is_path_within(proj_path, projects_dir):
+        return False, "⛔️ Noto'g'ri loyiha yo'li (path traversal taqiqlangan)."
     manage_sh = os.path.join(proj_path, "manage.sh")
 
     # 1. Agar loyihada manage.sh bo'lsa
@@ -304,7 +297,8 @@ async def control_project(proj_type: str, proj_id: str, action: str) -> tuple[bo
     # 2. Agar systemd bo'lsa
     elif proj_type == "systemd" or os.path.isfile(f"/etc/systemd/system/{proj_id}.service") or os.path.isfile(f"/etc/systemd/system/{proj_id}"):
         svc_name = proj_id if proj_id.endswith(".service") else f"{proj_id}.service"
-        cmd = ["sudo", "systemctl", action, svc_name]
+        systemctl_bin = shutil.which("systemctl") or "/bin/systemctl"
+        cmd = [systemctl_bin, action, svc_name] if os.geteuid() == 0 else ["sudo", systemctl_bin, action, svc_name]
         cwd = None
     # 3. PM2
     elif proj_type == "pm2":
@@ -445,7 +439,7 @@ async def kill_process_by_pid(pid: int, sig: int = signal.SIGTERM) -> tuple[bool
     own_pid = os.getpid()
 
     if pid <= 1:
-        return False, "⛔️ Tizim asosiy jarayonini (PID 1) to'xtatish taqiqlangan!"
+        return False, "⛔️ Tizim asosiy jarayonini (PID 1) to'xtatishga ruxsat berilmaydi (taqiqlangan)!"
 
     if pid == own_pid:
         return False, "⛔️ Botning o'z jarayonini to'xtatishga ruxsat berilmaydi!"

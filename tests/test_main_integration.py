@@ -30,5 +30,36 @@ class TestMainIntegration(unittest.IsolatedAsyncioTestCase):
                         pass
             self.assertTrue(mock_boot.called)
 
+    async def test_telegram_ai_and_security_auth_enforcement(self):
+        import main
+        from aiogram.types import CallbackQuery
+
+        msg = MagicMock(spec=Message)
+        msg.from_user = User(id=777, is_bot=False, first_name="Owner")
+        msg.text = "/ai Check my server health"
+        msg.answer = AsyncMock()
+
+        # Unauthorized rejected
+        with patch("auth_manager.is_authenticated", return_value=False):
+            await main.security_handler(msg)
+            self.assertIn("Ruxsat", msg.answer.call_args[0][0])
+
+        # Authorized AI query executes cleanly
+        wait_stub = MagicMock()
+        wait_stub.delete = AsyncMock()
+        msg.answer = AsyncMock(side_effect=[wait_stub, None])
+        with patch("auth_manager.is_authenticated", return_value=True):
+            await main.ai_menu_handler(msg, MagicMock())
+            self.assertGreaterEqual(msg.answer.call_count, 2)
+
+        # Unauthorized callback rejected
+        cb = MagicMock(spec=CallbackQuery)
+        cb.from_user = User(id=888, is_bot=False, first_name="Stranger")
+        cb.data = "app_yes:abc123"
+        cb.answer = AsyncMock()
+        with patch("auth_manager.is_authenticated", return_value=False):
+            await main.callback_approval_decision(cb)
+            cb.answer.assert_called_with("⛔️ Ruxsat yo'q!", show_alert=True)
+
 if __name__ == "__main__":
     unittest.main()

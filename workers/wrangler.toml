@@ -1,0 +1,28 @@
+name = "server-master-workers-api"
+main = "src/index.ts"
+compatibility_date = "2025-03-01"
+
+[vars]
+ENVIRONMENT = "production"
+ALLOWED_ORIGIN = "https://dashboard.example.com"
+AGENT_MAX_SKEW_SECONDS = "180"
+RATE_LIMIT_RPM = "120"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "server_master_db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[durable_objects]
+bindings = [
+  { name = "AGENT_COORDINATOR", class_name = "AgentCoordinatorDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_classes = ["AgentCoordinatorDO"]
+
+# Optional Cloudflare Workers AI binding
+[ai]
+binding = "AI"

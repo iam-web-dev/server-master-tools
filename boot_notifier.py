@@ -104,25 +104,31 @@ def mark_boot_notified(boot_id: str):
 def format_boot_alert() -> str:
     """Server yonganda yuboriladigan alert xabari."""
     sys_info = server_monitor.get_system_info()
+    hw_info = server_monitor.get_system_hardware_info()
+    cpu_specs = server_monitor.get_cpu_specs()
+    temps = server_monitor.get_temperatures()
     uptime = server_monitor.get_uptime()
     ips = get_network_ips()
     now_str = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%H:%M:%S (%d.%m.%Y)")
     mem = server_monitor.get_memory_usage()
     disk = server_monitor.get_disk_usage()
+    temp_lines = "\n".join(server_monitor.format_temp_summary(temps))
 
     text = (
         f"🟢 <b>SERVER ISHGA TUSHDI / QAYTA YUKLANDI!</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"🖥 <b>Xost:</b> <code>{sys_info['hostname']}</code>\n"
+        f"🖥 <b>Xost / Model:</b> <code>{sys_info['hostname']}</code> ({hw_info['machine_model']})\n"
+        f"🧩 <b>CPU:</b> <code>{cpu_specs['model']}</code> ({cpu_specs['threads']} yadro)\n"
         f"🐧 <b>OS:</b> <code>{sys_info['os']}</code> ({sys_info['arch']})\n"
-        f"⚙️ <b>Yadro:</b> <code>{sys_info['kernel']}</code>\n"
         f"⏱ <b>Uptime:</b> <code>{uptime}</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"🌐 <b>IP Manzillar:</b>\n"
         f"   └ Public IP: <code>{ips['public']}</code>\n"
         f"   └ Local IP:  <code>{ips['local']}</code>\n\n"
+        f"🌡 <b>Haroratlar:</b>\n"
+        f"{temp_lines}\n\n"
         f"📊 <b>Boshlang'ich holat:</b>\n"
-        f"   └ RAM: <code>{mem['used_mb']} MB / {mem['total_mb']} MB ({mem['percent']}%)</code>\n"
+        f"   └ RAM: <code>{mem['used_gb']} GB / {mem['total_gb']} GB ({mem['percent']}%)</code>\n"
         f"   └ Disk: <code>{disk['used_gb']} GB / {disk['total_gb']} GB ({disk['percent']}%)</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"🕒 <b>Vaqt:</b> <code>{now_str}</code>\n"

@@ -5,6 +5,10 @@ import os
 import re
 import shlex
 
+import config
+from core.permissions import PermissionLevel, check_terminal_command_safety
+from core.security import redact_secrets
+
 logger = logging.getLogger(__name__)
 
 # Adminlar bo'yicha joriy ishchi papka (Current Working Directory)
@@ -42,8 +46,28 @@ async def execute_command(
     clean_cmd = command.strip()
     cwd = get_user_cwd(user_id)
 
+    if not getattr(config, "TERMINAL_ENABLED", True):
+        return ("⛔️ Terminal moduli konfiguratsiya orqali o'chirilgan (TERMINAL_ENABLED=false).", None, cwd)
+
     if not clean_cmd:
         return ("⚠️ Bo'sh buyruq kiritildi.", None, cwd)
+
+    perm_level, safety_reason = check_terminal_command_safety(clean_cmd)
+    if perm_level == PermissionLevel.RESTRICTED:
+        try:
+            from core.database import get_database
+            get_database().record_audit_log(
+                actor=f"tg:{user_id or 'unknown'}",
+                channel="terminal",
+                action="terminal_blocked",
+                target=clean_cmd[:120],
+                permission_level=int(PermissionLevel.RESTRICTED),
+                status="blocked",
+                details={"reason": safety_reason},
+            )
+        except Exception:
+            pass
+        return (f"⛔️ <b>Xavfsizlik cheklovi (Level 3):</b> {html.escape(safety_reason)}", None, cwd)
 
     # cd buyrug'ini tekshirish va kuzatish uchun bash skript wrap qilamiz
     # Marker yordamida buyruq yakunlanganidan keyingi joriy papkani aniqlaymiz
@@ -108,6 +132,21 @@ async def execute_command(
         if full_output:
             full_output += "\n"
         full_output += f"[STDERR]\n{raw_stderr}"
+    full_output = redact_secrets(full_output)
+
+    try:
+        from core.database import get_database
+        get_database().record_audit_log(
+            actor=f"tg:{user_id or 'unknown'}",
+            channel="terminal",
+            action="terminal_exec",
+            target=clean_cmd[:120],
+            permission_level=int(PermissionLevel.APPROVAL_REQUIRED),
+            status="success" if return_code == 0 else f"exit_{return_code}",
+            details={"cwd": new_cwd, "return_code": return_code},
+        )
+    except Exception:
+        pass
 
     status_icon = "✅" if return_code == 0 else f"❌ (Exit code: {return_code})"
 
